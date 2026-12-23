@@ -5,6 +5,11 @@ function snapshotHouse(at){
   if(settings.object!=='House_01')throw Error('Выберите модель дома');
   const data=structuredClone({version:1,settings,partsState:{House_01:partsState.House_01},motion,at});
   const parts=data.partsState.House_01;
+  const m=data.motion;
+  if (!['material','off','glitch','flow','noise','signal','instability'].includes(m.mode) ||
+    !Number.isFinite(m.time)||m.time<0||![.25,.5,1,1.5,2].includes(m.speed)||typeof m.playing!=='boolean')
+    throw Error('Проверьте параметры движения');
+  if(m.mode==='off'||m.mode==='material'&&!Object.values(parts).some(hasEffects))m.playing=false;
   for(const key of ['walls','foundation','roof','windows','frame','door','chimney']){
     const material=parts[key];
     if(!material||!(material.characterSet==='inherit'||Object.hasOwn(characterSets,material.characterSet)))
@@ -36,9 +41,9 @@ function moonlight(part,color,tone,column=0,row=0){
   if(!level)return '#000000';
   const ink=houseInks[part]??STONE;
   const grain=1+(((column*17+row*13)%7+7)%7-3)*.035;
-  const gain=grain*(part==='windows'?2.25:part==='roof'?(tone==='side'?.9:1.05):
+  const gain=grain*(part==='windows'?(daylight?.85:2.25):part==='roof'?(tone==='side'?.9:1.05):
     part==='frame'||part==='door'?.89:tone==='side'?.66:.88);
-  return tables[0][ink*16+clamp(round(level*gain/17),1,15)];
+  return tables[daylight][ink*16+clamp(round(level*gain/17),1,15)];
 }
 const houseLayers=new WeakMap();
 let baseHouse;
@@ -53,7 +58,7 @@ function houseImage(asset,t){
   const pixelsPerUnit=modelPixels();
   const step=asset.motion.playing?floor((t-asset.at)*15):0;
   let cache=houseLayers.get(asset);
-  if(cache?.step===step)return cache.images;
+  if(cache?.step===step&&cache.light===daylight)return cache.images;
   const images=cache?.images||[1,2,4].map(n=>canvasFor(layerSize/n,layerSize/n));
   const image=images[0];
   const ctx=image.getContext('2d'),model=scenes.House_01;
@@ -73,13 +78,14 @@ function houseImage(asset,t){
     g.clearRect(0,0,c.width,c.height);
     g.drawImage(images[i-1],0,0,c.width,c.height);
   }
-  houseLayers.set(asset,{images,step});
+  houseLayers.set(asset,{images,step,light:daylight});
   return images;
 }
-function paintEdits(g,cam,s,t){
+function paintEdits(g,cam,s,t,animated){
   const {sx,sy,ox,oy,w,h}=cam,model=scenes.House_01;
   for(const slot of s.houses.slots){
     const asset=map.buildings[slot.id].asset||stockHouse();
+    if(asset.motion.playing!==animated)continue;
     if(!slot.runs.length||ox+slot.right*sx<0||oy+slot.bottom*sy<0||
        ox+slot.left*sx>w||oy+slot.top*sy>h)continue;
     const image=houseImage(asset,t)[rasterLevel(sy)];

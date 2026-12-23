@@ -5,7 +5,8 @@ exportButton.onclick = async () => {
   if (busy) return;
   busy = true;
   const size = 640, fps = 15;
-  const count = motion.mode === "off" ? 1 : 6 * fps;
+  const still = motion.mode === "off" || motion.mode === "material" && !Object.values(partsState[settings.object]).some(hasEffects);
+  const count = still ? 1 : 6 * fps;
   const { time, playing, speed: rate } = motion;
   const main = document.body;
   const screen = context;

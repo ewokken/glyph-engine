@@ -27,7 +27,8 @@ function onPlane(u,v,y){
 }
 const wallLine=26,bank=27,shore=34;
 function geography(){
-  const buildings={},roads=[],woods=[],refuges=[[-6,54],[10,54],[19,51]];
+  const buildings={},roads=[],woods=[],refuges=[[-6,54],[-15,54],[19,53]];
+  const pen={left:7,right:17,near:57,far:52};
   const house=(id,name,x,z)=>{buildings[id]={id,name,x,z,baseY:deck,type:'House_01'}};
   house('cottage-west','Дом ткача',-19,1);
   house('mill','Дом мельника',-19,12);
@@ -71,8 +72,8 @@ function geography(){
   }
   for(const [x,z] of refuges)woods.push({x:x+2,z:z+1,h:5});
   const landmarks={keep:[-7,10,-12],church:[12,7,-14],market:[0,3,6],bridge:[0,2,30],
-    mill:[-12,4,42],barn:[13,4,42],forest:[2,2,54]};
-  return {seed:SCENE_SEED,landmarks,buildings,precincts,farms,stalls,roads,woods,refuges};
+    mill:[-12,4,42],barn:[13,4,44],graves:[20,6.5,-15],goats:[12,2,54],forest:[2,2,54]};
+  return {seed:SCENE_SEED,landmarks,buildings,precincts,farms,pen,stalls,roads,woods,refuges};
 }
 function roadAt(map,x,z){
   for(const {a:[ax,az],b:[bx,bz],width} of map.roads){
@@ -97,11 +98,11 @@ function watchLoop(a,height,total){
 // Packed style = 8-bit glyph plus a 4-bit intensity and a palette index.
 const style=(ch,v,ink)=>ch.charCodeAt(0)|(clamp(round(v),1,15)<<8)|(ink<<12);
 const STONE=0,ROOF=1,ICE=2,GOLD=3,LEAF=4,LAKE=5,FLAG=6,SOIL=7,
-      MAGIC=8,FOAM=9,SLATE=10,BARK=11,INK=12,RUNE=13,FLAME=14,EMBER=15;
+      MAGIC=8,FOAM=9,SLATE=10,BARK=11,INK=12,RUNE=13,FLAME=14,EMBER=15,TURF=16,PAVER=17,ASH=18;
 function world(map){
   const {seed}=map,r=randomStream(seed),pick=s=>s[floor(r()*s.length)];
-  const cells=new Uint16Array(W*H),depth=new Float32Array(W*H).fill(-999);
-  const wet=new Uint8Array(W*H),mirror=new Uint16Array(W*H);
+  const cells=new Uint32Array(W*H),depth=new Float32Array(W*H).fill(-999);
+  const wet=new Uint8Array(W*H),mirror=new Uint32Array(W*H);
   const crowns=[],chimneys=[],flags=[],lights=[],stems=[],spray=[],embers=[];
 
   const put=(u,v,d,ch,l,m)=>{
@@ -132,13 +133,40 @@ function world(map){
         const z=d+(b[2]-d)*a+(c[2]-d)*k;
         if(pass){
           if(wet[i]&&z>mirrorDepth[i]){
-            mirrorDepth[i]=z;mirror[i]=material(a,k,u,v);
+            const paint=material(a,k,u,v);
+            if(paint===null)continue;
+            mirrorDepth[i]=z;mirror[i]=paint;
           }
         }else if(z>=depth[i]-.0001){
-          depth[i]=z;cells[i]=material(a,k,u,v);wet[i]=0;
+          const paint=material(a,k,u,v);
+          if(paint===null)continue;
+          depth[i]=z;cells[i]=paint;wet[i]=0;
         }
       }
     }
+  }
+  // Local soil noise is independent of the order in which the map is drawn.
+  function paving(x,z,road){
+    const row=floor(z*1.52),a=x*.88+(row&1)*.5,b=z*1.52;
+    const px=a-floor(a),pz=b-row;
+    const stone=sin(floor(a)*253.37+row*37.61);
+    const moss=sin(x*1.35+z*.66)+cos(z*2.35-x*.45)+sin(z*.95-x*.34);
+    const worn=road||abs(x+7)<4&&z<1||abs(x-11)<3&&z<0;
+    if(!worn&&moss>.37){
+      return style(pick(".,:;v'`"),8+moss*1.7+r(-2,2),TURF);
+    }
+    const edge=min(px,1-px,pz,1-pz);
+    // A radial inlay marks the centre of the market, aligned with the two streets.
+    const dist=hypot(x,z-6);
+    if(dist<2.2){
+      const spoke=abs(sin(6*Math.atan2(z-6,x)));
+      if(abs(dist-1.93)<.15||dist<1.6&&spoke<.2)return style('+',14,PAVER);
+      return style(pick('#:%'),dist<.62?14:7,dist<.62?BARK:ASH);
+    }
+    const seam=edge<.093;
+    const ink=worn?PAVER:ASH;
+    const light=(worn?12.4:9.6)+stone*1.45+r(-1.6,1.6);
+    return style(seam?pick('.:'):stone>.46?pick('+:o%'):pick('::+#;.'),seam?light*.44:light,ink);
   }
   const mirrorDepth=new Float32Array(W*H).fill(-999);
   // Stone terrace, lowered water and raised outer banks. Resolve the deck
@@ -170,6 +198,8 @@ function world(map){
       const blade=bank?pick('+~=#'):pick(" .,v'/%iw;: .");
       cells[i]=style(blade,bank?12:(r(6,12)+field*1.7)*shade,bank?RUNE:LEAF);
       if(edge<48&&r()<.015)stems.push({u,v,d:depth[i],l:8,flower:r()<.18});
+    }else if(edge<=bank){
+      cells[i]=paving(x,z,tile===TRAIL);
     }else if(tile===TRAIL){
       const seam=floor(x*2+floor(z*2)%2*.5)%3===0;
       cells[i]=style(seam?pick('=+%#'):pick(':++_-=.'),r(10,15),edge>shore?BARK:SOIL);
@@ -177,6 +207,10 @@ function world(map){
       const green=edge>20||x< -9||x>10;
       cells[i]=style(pick(green?' .;:,   ':'.  .:-_  '),r(4,8),green?LEAF:SLATE);
     }
+  }
+  // Dressed corner stones follow the same horizontal courses as the wall.
+  function quoin(row,tone){
+    return style(['=',':','#','+','_','%','+','.'][row%8],tone-(row%4===0?2:0),STONE);
   }
   function block(x,z,base,w,b,h,kind){
     const l=x-w/2,q=x+w/2,j=z-b/2,f=z+b/2,top=base+h;
@@ -187,9 +221,10 @@ function world(map){
         const tone=(side?6.6:12.3)+r(-1.6,1.6)-1.5*(1-k);
         if(kind==='watch'){
           if(watchLoop(a,k*h,h))return style(k*h<5?'|':'#',k*h<5?9:15,GOLD);
-          if(a<.05||a>.95)return style('|',tone+2,STONE);
+          if(a<.05||a>.95)return quoin(row,tone+1);
           return style(row%2?pick(':+%#'):pick('_=-:'),tone-.7,STONE);
         }
+        if(kind==='buttress')return quoin(row,tone+.35);
         if(kind==='iron')return style(pick('|!#'),tone,SLATE);
         if(kind==='hay')return style(pick('//vY'),tone+2,GOLD);
         if(kind==='crate')return style(abs(a-k)<.09||abs(a+k-1)<.09?'X':'|',tone,BARK);
@@ -210,8 +245,8 @@ function world(map){
         if(kind==='rock')return style(pick('|!:/\\#.%'),tone*.73+sin(col*.37)*2,SOIL);
         if(kind==='wood')return style(row%3===0?'=':pick('|#:'),tone,SOIL);
         if(kind==='gate'&&!side&&abs(a-.5)<.27&&k<.9-abs(a-.5)*1.3)
-          return style(abs(a-.5)<.025?'|':pick('M|#/'),k>.6?13:8,k>.6?GOLD:BARK);
-        if(a<.055||a>.945)return style('|',side?9:15,STONE);
+          return style(abs(a-.5)<.025?(row%3?'!':'+'):pick('M|#/'),k>.6?13:8,k>.6?GOLD:BARK);
+        if(a<.055||a>.945)return quoin(row,tone+1);
         if(row%8===0||row===1)return style(row?'=':'_',tone+3,STONE);
         if((kind==='tower'||kind==='gate')&&k*h>1.4&&k*h<h-1&&a>.16&&a<.84&&col%7<2&&row%8>1&&row%8<7){
           const bright=(floor(col/6)+floor(row/8)*3+round(x+z))%5!==0;
@@ -246,7 +281,7 @@ function world(map){
         const rim=abs(j)===w;
         const ink=far?SLATE:LEAF;
         const shade=(far?.73:1)*(j<0?10:5.5)+3*branch;
-        const ch=rim?(j<0?'/':'\\'):j===0?'|':pick(j<0?'/+v^*':'v:;./');
+        const ch=rim?(j<0?'/':'\\'):j===0?(i%4?'|':'+'):pick(j<0?'/+v^*':'v:;./');
         put(u+j,v-rows+i,d+(rows-i)/(2.4*detail)+.25,ch,shade+r(-2,1.5),ink);
       }
     }
@@ -258,17 +293,17 @@ function world(map){
     if(kind==='watch'){
       block(x,z,base+3.99,w+.27,w+.27,.31,'rampart');
       for(const sign of [-1,1]){
-        block(x+sign*(w/2-.23),z+w/2,base,.38,.32,h-.6,'rampart');
-        block(x+w/2,z+sign*(w/2-.23),base,.32,.38,h-.6,'rampart');
+        block(x+sign*(w/2-.23),z+w/2,base,.48,.42,h-.6,'buttress');
+        block(x+w/2,z+sign*(w/2-.23),base,.42,.48,h-.6,'buttress');
       }
     }
     roof(x,z,base+h+.05,w+1,w+1,top,false);
     const peak=base+h+top+.05;
     if(kind==='tower'&&!flag){
       const [u,v,d]=worldPoint(x,peak,z);
-      for(let j=0;j<=12;j++){
+      for(let j=0;j<=14;j++){
         const w=j<3?2:j<7?1:0;
-        for(let i=-w;i<=w;i++)put(u+i,v-j,d+j/(2*V)+.2,j===12?'^':'|',i===0?14:7,j===12?FLAG:SLATE);
+        for(let i=-w;i<=w;i++)put(u+i,v-j,d+j/(2*V)+.2,j===14?'^':j%5===1?'+':i===0?'!':'#',i===0?14:9,j===14?FLAG:SLATE);
       }
     }
     if(flag){
@@ -309,13 +344,23 @@ function world(map){
     block(i*.4,26,deck+2.4+rise*1.16,.41,2.6,1.28-rise*1.16,'rampart');
     if(i%2===0)block(i*.4,27.28,deck+2+rise*1.16,.1,.12,.58,'iron');
   }
+  for(const x of [-2.7,-1.35,0,1.35,2.7])pinnacle(x,26,8.27,abs(x)<.1?2.45:1.55,.6);
+  // Sagging iron chain across the gate, with three pendants.
+  for(let i=0;i<=96;i++){
+    const k=i/96,x=(k-.5)*9.7,y=8.5-2.25*4*k*(1-k);
+    const [u,v,d]=worldPoint(x,y,28.28);
+    put(u,v,d+.12,i%3?'o':'#',i%3?11:15,i%3?SLATE:STONE);
+    if(i===24||i===48||i===72){
+      for(let j=1;j<=6;j++)put(u,v+j,d+.2-j/(2*V),j===6?'V':'o',14,j===6?FLAG:BARK);
+    }
+  }
   // Forked standards on the outward face, suspended from iron rods.
   for(const x of [-4.85,4.85]){
     const z=29.03;
     block(x,z,7.44,2.38,.14,.12,'iron');
     face([x-.92,3.2,z],[x+.92,3.2,z],[x-.92,7.44,z],(a,k)=>{
       const edge=abs(a-.5);
-      if(k<.34-edge*.62)return style('|',6,STONE);
+      if(k<.34-edge*.62)return null;
       if(abs(edge*.65+abs(k-.61)-.23)<.048)return style('+',14,GOLD);
       return style(edge>.41?'|':'#',edge>.41?14:10+2*sin(a*16),edge>.41?BARK:EMBER);
     });
@@ -324,20 +369,55 @@ function world(map){
   block(-7,-12,deck,12,10,7.3,'tower');
   block(-7,-12,9.3,12.6,10.6,.64,'rampart');
   roof(-7,-12,9.94,13,11,4,false);
-  tower(-7,-13,10,5.8,5,5.4,true);
+  tower(-7,-13,10,5.8,5,7.15,true);
+  // Iron crown over the keep. Each tooth has a masonry base and a tapered blade.
+  function pinnacle(x,z,y,h,w){
+    block(x,z,y,w,w,h*.32,'buttress');
+    block(x,z,y+h*.29,w*1.24,w*1.24,.26,'iron');
+    roof(x,z,y+h*.32,w*1.15,w*1.15,h*.68,false);
+    const [u,v,d]=worldPoint(x,y+h,z);
+    for(let i=0;i<6;i++)put(u,v-i,d+i/(2*V)+.3,i===5?'^':i===2?'+':'!',14,i===2?GOLD:ICE);
+  }
+  for(const a of [-1,1])for(const b of [-1,1]){
+    pinnacle(-7+a*2.85,-13+b*2.85,14.7,4.35,1);
+    pinnacle(-7+a*5.96,-12+b*4.92,9.7,3.8,.85);
+  }
   tower(-12.4,-16,deck,3.6,8.5,4.2);
   tower(-1.6,-16,deck,3.6,9,4.6);
-  for(const x of [-12.2,-1.8])tower(x,-7.65,deck,3.8,8.45,5.1,x===-12.2);
+  for(const x of [-12.2,-1.8])tower(x,-7.65,deck,3.8,8.45,6.6);
   block(-7,-6.8,deck,4.1,1.9,4.8,'gate');
   roof(-7,-6.8,6.8,4.75,2.5,2.25,true);
   for(const x of [-10.2,-3.8]){
     face([x-.52,6,-6.94],[x+.52,6,-6.94],[x-.52,9.3,-6.94],
       (a,k)=>style(abs(a-.5)<.1||abs(k-.65)<.07?'+':'#',14,abs(a-.5)<.1||abs(k-.65)<.07?GOLD:FLAG));
   }
+  // A pierced rose of tarnished brass, with a blood-red oculus and a chain below.
+  function reliquary(x,y,z,radius){
+    const [u,v,d]=worldPoint(x,y,z);
+    const R=radius*U;
+    for(let j=-Math.ceil(R*cell*1.55);j<=R*cell*1.55;j++)for(let i=-Math.ceil(R*1.55);i<=R*1.55;i++){
+      const a=Math.atan2(j/cell,i),distance=hypot(i,j/cell)/R;
+      const ray=abs(sin(a*6)),point=distance<1.53-ray*.72;
+      const rim=abs(distance-.92)<.105;
+      const core=distance<.39;
+      if(rim||core||point&&distance>.56){
+        put(u+i,v+j,d-j/(2*V)+.3,core?'#':rim?'O':'+',core?14:rim?15:11,core?FLAG:GOLD);
+      }
+    }
+    light(x,y,z,3.7,.45,EMBER);
+  }
+  reliquary(-7,9.88,-5.3,1.48);
+  for(const x of [-10.65,-3.35])pinnacle(x,-5.72,deck,5.9,.72);
   // Chapel nave, buttresses, tall lancets, belfry and gilded cross.
   block(12,-14,deck,6.4,9,5.6,'chapel');
   roof(12,-14,7.6,7.1,9.7,4.5,true);
-  for(const z of [-18,-15,-12,-10])block(15.32,z,deck,.56,.58,5.5,'rampart');
+  for(const z of [-18,-15,-12,-10]){
+    block(15.85,z,deck,1.44,.64,2.1,'buttress');
+    block(16.1,z,deck,.65,.65,4.3,'buttress');
+    pinnacle(16.1,z,6.3,3.8,.85);
+    face([15.12,6.85,z+.29],[16.4,5.26,z+.29],[15.12,7.65,z+.29],
+      (a,k)=>style(k>.68?'=':'%',13,STONE));
+  }
   block(11,-9.55,deck,3.45,3.55,4.15,'gate');
   block(11,-9.55,6.15,3.45,3.55,5.7,'chapel');
   block(11,-9.55,11.85,3.95,4,.45,'rampart');
@@ -347,6 +427,37 @@ function world(map){
   for(let i=-1;i<=0;i++)for(let j=-7;j<=7;j++)put(cu+j,cv-10+i,cd+2.4,'#',15,GOLD);
   put(cu,cv-10,cd+2.5,'+',15,ICE);
   light(11,20,-9.55,4,.48);
+  // Chapel burial ground. Stone steles, votive embers and a lightning-split yew.
+  for(let i=0;i<3;i++)for(let j=0;j<3;j++){
+    const x=18.5+i*2.35,z=-17.5+j*3.1;
+    block(x,z,deck,1.34,2.28,.19,'buttress');
+    block(x,z-.89,deck+.19,1.05,.42,.88,'buttress');
+    roof(x,z-.89,deck+1.07,1.18,.54,.67,true);
+    if((i+j)%2===0){
+      const [u,v,d]=worldPoint(x,deck+1.65,z-.89);
+      for(let q=0;q<10;q++)put(u,v-q,d+q/(2*V)+.2,'#',15,ICE);
+      for(let q=-3;q<=3;q++)put(u+q,v-6,d+1.59,'+',15,ICE);
+      light(x+.41,deck+.72,z+.45,2.52,.72,FLAME);
+      block(x+.41,z+.45,deck+.19,.18,.18,.47,'lamp');
+      put(...worldPoint(x+.41,deck+.78,z+.45),'*',15,FLAME);
+    }
+  }
+  function thorn(x,y,z,height,tilt,levels){
+    const steps=Math.ceil(height*9);
+    for(let i=0;i<=steps;i++){
+      const k=i/steps;
+      const [u,v,d]=worldPoint(x+k*tilt+.14*sin(k*6),y+height*k,z);
+      const w=floor(levels*.95*(1-.48*k));
+      for(let j=-w;j<=w;j++)put(u+j,v,d+.08,j===-w?'/':i%3?'!':'#',j===-w?15:9,j===-w?SOIL:BARK);
+    }
+    if(!levels)return;
+    for(const a of [-1,1]){
+      const k=a<0?.58:.84;
+      thorn(x+tilt*k,y+height*k,z,height*(a<0?.62:.49),a*(levels+.52),levels-1);
+    }
+  }
+  thorn(20.3,deck,-20.4,6.5,-.51,3);
+  light(20.3,deck+5.25,-20.4,7.4,.28,MAGIC);
   // A cross-shaped thoroughfare stays open between the market bays.
   function stall(x,z,ink,index){
     const canvas=(a,k)=>{
@@ -397,9 +508,9 @@ function world(map){
     const x=side*2.08;
     block(x,30.8,deck+.85,.16,7.45,.17,'wood');
     for(const z of [27.6,30.7,34.2])block(x,z,.1,.38,.38,3,'wood');
-    for(const z of [28,34.2])lamp(x,z);
+    lamp(x,34.2);
   }
-  for(const [x,z] of [[-8.6,-4],[-5.4,-4],[-14.6,4.4],[-2,7.9],[2,15],[9.3,4.3],[12.6,-6],[16,7.6],[-14.5,19],[14.5,19],[2.5,37],[-2.3,40],[-10,40],[9,40],[-2,23],[2,23]])lamp(x,z);
+  for(const [x,z] of [[-14.6,4.4],[-2,7.9],[2,15],[9.3,4.3],[12.6,-6],[16,7.6],[-14.5,19],[14.5,19],[2.5,37],[-2.3,40],[-10,40],[9,40],[-2,23],[2,23]])lamp(x,z);
   // The wheel and vanes share the building depth field. Farmyards open
   // onto the east-west track between the threshing floor and the furrows.
   const mills=[],fires=[];
@@ -449,12 +560,27 @@ function world(map){
       }
     }
   }
+  // Goat fold on the far side of the crop rows, with a hinged gate and manger.
+  const {left,right,near,far}=map.pen;
+  for(const z of [far,near]){
+    for(let x=left;x<=right;x+=2)block(x,z,deck,.21,.21,1.29,'wood');
+    for(const level of [.43,.98])block((left+right)/2,z,deck+level,right-left,.14,.15,'wood');
+  }
+  for(const x of [left,right]){
+    for(const z of [far+1.5,near-1.5])block(x,z,deck,.22,.22,1.29,'wood');
+    for(const level of [.43,.98])block(x,(far+near)/2,deck+level,.14,near-far,.15,'wood');
+  }
+  block(left+.85,far+.7,deck,1.3,.75,.59,'crate');
+  block(left+.85,far+.7,deck+.59,1.15,.62,.22,'hay');
+  for(let i=0;i<=12;i++)put(...worldPoint(left+.1,deck+.4+i*.06,far+1.5+i/6),'/',15,BARK);
+  light(left+.8,deck+.9,far+1.1,3.75,.41,GOLD);
   const houses=placeHouses(map,{cells,depth,wet,chimneys,lights});
   // Fragment the inverted surface normals into horizontal glints.
   for(let i=0;i<wet.length;i++){
     if(!wet[i])continue;
     const u=i%W,v=floor(i/W);
-    const ref=mirror[i+round(1.7*sin(v*1.72)+r(-1,1))];
+    const sample=clamp(u+round(1.7*sin(v*1.72)+r(-1,1)),0,W-1);
+    const ref=mirror[v*W+sample];
     if(ref){
       const ink=ref>>12;
       cells[i]=style(pick('_~-=+'),((ref>>8)&15)*.85+r(-2,2),ink===GOLD?GOLD:LAKE);
@@ -471,5 +597,5 @@ function world(map){
     }
     if(point)wells.push(point);
   }
-  return {seed,mills,fires,houses,cells,wet,depth,wells,crowns,chimneys,flags,lights,stems,spray,embers};
+  return {seed,trees:map.woods,mills,fires,houses,cells,wet,depth,wells,crowns,chimneys,flags,lights,stems,spray,embers};
 }

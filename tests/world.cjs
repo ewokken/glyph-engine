@@ -104,7 +104,10 @@ for(const {x,z} of Object.values(map.buildings))assert.ok(found.has(x+','+(z+2))
 for(const entrance of ['-7,-5','11,-7','1,0','0,41','-14,41','13,41'])assert.ok(found.has(entrance),entrance);
 for(let weather=0;weather<4;weather++){
   const actors=population(map);
-  const {workers,rabbits,residents}=actors;
+  const {workers,rabbits,residents,goats}=actors;
+  assert.equal(goats.length,3);
+  const {left,right,near,far}=map.pen;
+  let grazing=false,walking=false;
   assert.equal(workers.length,4);
   assert.equal(new Set(residents.map(a=>a.ink)).size,8);
   let onBridge=false;
@@ -113,19 +116,45 @@ for(let weather=0;weather<4;weather++){
     for(const a of workers){
       assert.ok(a.z>=44&&a.z<=50&&map.farms.some(f=>a.x>f.left&&a.x<f.right));
     }
-    for(const a of rabbits)assert.equal(ground(map,a.x,a.z),MEADOW);
+    for(const a of rabbits){
+      assert.equal(ground(map,a.x,a.z),MEADOW);
+      assert.ok(a.x<left||a.x>right||a.z<far||a.z>near);
+    }
+    for(const a of goats){
+      assert.ok(a.x>left&&a.x<right&&a.z>far&&a.z<near);
+      if(a.wait>0)grazing=true;
+      else walking=true;
+    }
     for(const a of residents){
       const tile=ground(map,a.x,a.z);
       assert.ok(tile===TRAIL||tile===BRIDGE,JSON.stringify(a));
       if(tile===BRIDGE)onBridge=true;
     }
   }
-  assert.ok(onBridge);
+  assert.ok(onBridge&&walking&&grazing);
   if(weather===1)assert.ok(rabbits.every(a=>Math.hypot(a.shelter[0]-a.x,a.shelter[1]-a.z)<.25));
   if(weather===3)assert.ok(rabbits.every(a=>a.lift>1));
 }
 {
     const scene=world(map);
+    assert.equal(scene.flags.length,4);
+    assert.equal(scene.fires.length,4);
+    assert.equal(scene.mills.length,1);
+    // Corner stones must not form long vertical rails. Flag poles span 13 cells.
+    for(let x=0;x<W;x++){
+      let run=0;
+      for(let y=0;y<H;y++){
+        run=(scene.cells[y*W+x]&255)===124?run+1:0;
+        assert.ok(run<=21,'vertical stripe at '+x+','+y);
+      }
+    }
+    const surfaces=runInNewContext(sources+'\n({tables,ASH,TURF,PAVER,hareScale,goatScale})');
+    const {tables,ASH,TURF,PAVER,hareScale,goatScale}=surfaces;
+    assert.ok(4*hareScale<5*goatScale&&5*goatScale<7*1.42);
+    for(const ink of [ASH,TURF,PAVER]){
+      assert.ok(scene.cells.some(cell=>(cell>>12)===ink));
+    }
+    for(const palette of tables)for(const p of scene.cells)if(p)assert.ok(palette[p>>>8]);
     assert.ok(scene.depth.every(n=>n> -999&&Number.isFinite(n)));
     assert.ok(scene.wells.length===3&&scene.wells.every(([u,v])=>scene.wet[u+v*W]));
     assert.ok(scene.crowns.length>0&&map.woods.length>100);
@@ -143,4 +172,4 @@ for(let weather=0;weather<4;weather++){
       banners({visible:()=>false,cloth:()=>assert.fail('depth ignored')},subset,0,0);
     }
 }
-console.log('PASS one fortress, moat, six houses, connected routes, four stalls, eight residents, four workers, 60s in each weather, depth and flags.');
+console.log('PASS one fortress, moat, six houses, connected routes, four stalls, eight residents, four workers, three goats, both palettes, 60s in each weather, depth and flags.');

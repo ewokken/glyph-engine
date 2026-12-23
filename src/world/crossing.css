@@ -41,3 +41,6 @@ footer{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);gap:8px
 body.clean :is(header,footer,#map-info,#marker,#studio){display:none}
 @media(max-width:900px){.title{display:none}header{padding:0 10px}.bar{padding:2px}footer{gap:3px}.bar button{padding:4px 5px;min-width:28px}}
 @media(max-width:720px){.brand{font-size:0;gap:0}header{height:48px}.actions{gap:5px}.actions button{font-size:13px;padding:4px 8px}main{flex-direction:column}#map-info{font-size:10px;top:5px;left:5px}main:has(#studio:not([hidden])) footer{display:none}#notice{bottom:5px}#marker span{top:-28px;font-size:11px}}
+
+#daylight svg{color:#bbcbff}
+@media(max-width:590px){#weatherName,#period{display:none}footer{max-width:100%}}

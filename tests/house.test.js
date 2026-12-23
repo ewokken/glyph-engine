@@ -35,7 +35,8 @@ test('A complete house snapshot is independent of later edits, playback and othe
 });
 test('Reject invalid assets before replacing the current house',()=>{
   for(const invalid of ["settings.object='Cube_01'","settings.seed=-1","settings.resolution=181",
-      "delete parts.door","parts.walls.brightness=NaN","parts.windows.characterSet='???'"]){
+      "delete parts.door","parts.walls.brightness=NaN","parts.windows.characterSet='???'",
+      "motion.time=NaN","motion.speed=0","motion.mode='invalid'","motion.playing=1"]){
     const run=makeStudio();
     const before=run('let current=snapshotHouse(0);current');
     assert.throws(()=>run(invalid+';current=snapshotHouse(1)'));

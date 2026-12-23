@@ -55,3 +55,9 @@ summary{cursor:pointer}
 #studio #palette{min-height:26px}
 #viewport{background:#040812}
 @media(max-width:720px){#destination{max-width:118px}#palette{font-size:10px}}
+
+.transport{grid-template-columns:1fr 1.5fr .85fr}
+#motion-state{margin-left:auto;font:12px var(--mono);color:var(--lit)}
+#studio .transport select{padding-inline:4px}
+#studio .presets button{padding-inline:3px}
+#studio #export-gif{margin-top:10px;width:100%}

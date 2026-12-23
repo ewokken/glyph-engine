@@ -1,13 +1,18 @@
 "use strict";
 // Palette order follows the surface ids in landscape.js.
 const swatches=[
- ['cbc6d6','8696be','e4e6f4','ffb759','7ba59b','48769f','ee3945','b29b91','b3bbf2','a1cce3','787fa4','ce9065','050510','708987','ff582a','b42343'],
+ ['cbc6d6','8696be','e4e6f4','ffb759','7ba59b','48769f','ee3945','b29b91','b3bbf2','a1cce3','787fa4','ce9065','050510','708987','ff582a','b42343','82925c','c0a789','918378'],
+ ['ffe6ba','7296ac','fff4d0','fac366','b7c87c','5caabc','fc3344','e7c196','d7bef7','c1e6db','b5c5c6','e5a56d','181727','97bb81','ff692a','bd1934','a2bd60','ffe3b0','cbb593'],
 
 ];
 const rgb=swatches.map(s=>s.map(c=>c.match(/../g).map(k=>parseInt(k,16))));
 const tables=rgb.map(s=>s.flatMap(c=>Array.from({length:16},(_,i)=>
   'rgb('+c.map(v=>min(255,round(3+v*(i/15)**1.11))).join(',')+')')));
-const backdrop='#060712';
+let daylight=0,backdrop='#060712';
+function setLight(value){
+  daylight=value?1:0;
+  backdrop=daylight?'#28242a':'#060712';
+}
 function cameraFor(g){
   const {width:w,height:h}=g.canvas;
   const sy=max(w/((W-2)*cell),h/H)*zoom,sx=sy*cell;
@@ -21,18 +26,18 @@ function canvasFor(w,h){
   const c=document.createElement('canvas');c.width=w;c.height=h;return c;
 }
 function halo(ink){
-  const id=ink;
+  const id=ink+32*daylight;
   if(!lightMaps.has(id)){
     const c=canvasFor(96,96);
     const g=c.getContext('2d'),a=g.createRadialGradient(48,48,0,48,48,48);
-    const color=rgb[0][ink].join(',');
+    const color=rgb[daylight][ink].join(',');
     for(const [k,v] of [[0,1],[.4,ink===INK?.9:.34],[1,0]])a.addColorStop(k,'rgba('+color+','+v+')');
     g.fillStyle=a;g.fillRect(0,0,96,96);lightMaps.set(id,c);
   }
   return lightMaps.get(id);
 }
 function brush(g,cam,s){
-  const {w,h,sx,sy,ox,oy}=cam,pal=tables[0];
+  const {w,h,sx,sy,ox,oy}=cam,pal=tables[daylight];
   const [left,top,right,bottom]=cam.clip||[0,0,w,h];
   let size=0;
   g.textAlign='center';g.textBaseline='middle';
@@ -68,23 +73,81 @@ const rasterHeight=8;
 function bake(s){
   const sy=rasterHeight,sx=sy*cell,w=Math.ceil(W*sx),h=H*sy;
   const c=canvasFor(w,h);
-  const g=c.getContext('2d',{alpha:false}),pal=tables[0];
+  const g=c.getContext('2d',{alpha:false}),pal=tables[daylight];
   g.fillStyle=backdrop;g.fillRect(0,0,w,h);
   const {glow}=brush(g,{w,h,sx,sy,ox:0,oy:0},s);
-  glow(C,124,75,.2,SLATE);
-  glow(C-132,192,42,.13,FOAM);
-  glow(C-42,180,56,.105,EMBER);
+  if(daylight){
+    // Invert the depth projection to trace sun shadows on the ground.
+    // The light comes from upper left. Never darken a roof with its own shadow.
+    const shade=new Uint8Array(W*H);
+    for(let i=0;i<s.depth.length;i++){
+      const y=floor(i/W),x=i%W;
+      const height=(s.depth[i]-(y-origin)/V)/3-deck;
+      const ink=s.cells[i]>>12;
+      if(height<.4||ink===LEAF||ink===SLATE)continue;
+      const u=x+round(height*U*.94),v=y+round(height*V*2.35);
+      if(u+1<W&&v+1<H){
+        const j=v*W+u;
+        shade[j]=shade[j+1]=shade[j+W]=shade[j+W+1]=1;
+      }
+    }
+    // A pine is a vertical billboard. Project its whole taper from its roots,
+    // instead of collapsing the tip and trunk into a detached horizontal stripe.
+    for(const tree of s.trees){
+      const [x,y]=worldPoint(tree.x,deck,tree.z);
+      const n=tree.h*U*.94;
+      for(let j=0;j<=n;j++){
+        const u=round(x+j),v=round(y+j*.35*V/(.94*U));
+        const radius=(1-j/n)*tree.h*.67;
+        if(u<0||u>=W)continue;
+        for(let q=-floor(radius);q<=radius;q++){
+          if(v+q>=0&&v+q<H)shade[(v+q)*W+u]=1;
+        }
+      }
+    }
+    const surfaces=['#474a33','#625240','#3f502e','#837156','#69553c','#38462d'];
+    const shadows=['#2c322c','#443b35','#2d392c','#504639','#44392f','#28302a'];
+    for(let i=0;i<s.cells.length;i++){
+      const y=floor(i/W),x=i%W,ink=s.cells[i]>>12;
+      const height=(s.depth[i]-(y-origin)/V)/3-deck;
+      const ground=ink===PAVER?3:ink===TURF?2:ink===ASH?1:ink===SOIL?4:ink===GOLD?4:
+        sin(x*.076+sin(y*.036))+cos(y*.16+x*.046)>.3?0:5;
+      const shadow=shade[i]+(shade[i-1]||0)+(shade[i+1]||0)+(shade[i+W]||0)+(shade[i-W]||0)>2;
+      g.fillStyle=s.wet[i]?'#203f53':height<.06?(shadow?shadows:surfaces)[ground]:
+        ink===LEAF?'#172d26':ink===SLATE?'#233336':ink===ROOF?'#1e2b3a':'#2e292e';
+      g.fillRect(floor(x*sx),y*sy,floor((x+1)*sx)-floor(x*sx),sy);
+    }
+  }else{
+    // A warm mineral undertone separates paving and lichen from the cold moat.
+    const earth=['#111912','#1e1917','#171416'];
+    for(let i=0;i<s.cells.length;i++){
+      const ink=s.cells[i]>>12;
+      if(ink<TURF)continue;
+      const x=i%W;
+      g.fillStyle=earth[ink-TURF];
+      g.fillRect(floor(x*sx),floor(i/W)*sy,floor((x+1)*sx)-floor(x*sx),sy);
+    }
+    glow(C,124,75,.2,SLATE);
+    glow(C-132,192,42,.13,FOAM);
+    glow(C-42,180,56,.105,EMBER);
+  }
   g.font='bold 9.2px "DejaVu Sans Mono",Consolas,monospace';
   for(let i=0;i<s.cells.length;i++){
     const p=s.cells[i];
     if(!p||(p&255)===32||s.houses.owner[i])continue;
     const x=i%W,y=floor(i/W);
-    g.fillStyle=pal[p>>>8];
+    const ink=p>>12;
+    const sun=daylight&&(ink===LEAF||ink===RUNE||ink===TURF||ink===PAVER||ink===ASH||ink===SOIL);
+    g.fillStyle=pal[sun?min((ink+1)*16-1,(p>>>8)+2):p>>>8];
     g.fillText(String.fromCharCode(p&255),(x+.5)*sx,(y+.5)*sy);
-    if(p>>12===GOLD&&(p&255)===35&&y%4===0&&x%3===0)glow(x,y,1.9,.38,GOLD);
+    if(!daylight&&p>>12===GOLD&&(p&255)===35&&y%4===0&&x%3===0)glow(x,y,1.9,.38,GOLD);
   }
   const fog=g.createRadialGradient(w*.49,h*.46,h*.13,w*.49,h*.46,w*.52);
-  fog.addColorStop(0,'#1a102200');fog.addColorStop(.58,'#130d2312');fog.addColorStop(1,'#02020de3');
+  if(daylight){
+    fog.addColorStop(0,'#ffecbe0b');fog.addColorStop(.55,'#c7cfa815');fog.addColorStop(1,'#364145a8');
+  }else{
+    fog.addColorStop(0,'#1a102200');fog.addColorStop(.58,'#130d2312');fog.addColorStop(1,'#02020de3');
+  }
   g.fillStyle=fog;g.fillRect(0,0,w,h);
   // Filter the same pixels once for distant views. All levels contain
   // exactly the same glyphs. No full-size resampling on each pan.
@@ -99,11 +162,13 @@ function bake(s){
 }
 function rasterLevel(sy){return sy<=2.68?2:sy<=5.36?1:0}
 function terrain(g,cam,s){
-  if(!layers.has(s))layers.set(s,bake(s));
+  if(!layers.has(s))layers.set(s,[]);
+  const cache=layers.get(s);
+  cache[daylight]??=bake(s);
   const {w,h,sy,ox,oy}=cam;
   const level=rasterLevel(sy);
   const k=rasterHeight/(sy*2**level);
-  g.drawImage(layers.get(s)[level],-ox*k,-oy*k,w*k,h*k,0,0,w,h);
+  g.drawImage(cache[daylight][level],-ox*k,-oy*k,w*k,h*k,0,0,w,h);
 }
 // Orthographic depth grows along (1,1,1). Moving glyphs first compete
 // against the static surface, then against each other, not their draw order.
@@ -123,7 +188,7 @@ function movingLayer(pen){
     flush(){
       for(const h of halo){
         const cover=front.get(round(h.y)*W+round(h.x));
-        if(!cover||cover.d<=h.d+.6)pen.glow(h.x,h.y,h.r,h.alpha,h.ink);
+        if(!cover||cover.d<=h.d+.6)pen.glow(h.x,h.y,h.r,daylight?h.alpha*.62:h.alpha,h.ink);
       }
       // Font footprints can span adjacent cells. Draw nearer footprints last.
       for(const p of [...front.values()].sort((a,b)=>a.d-b.d))pen[p.type](...p.args);
@@ -262,9 +327,8 @@ function climate(pen,s,t,weather){
 let viewportCache;
 function paintBackground(g,cam,s,t){
   const {w,h,sx,ox,oy}=cam;
-  const key=[w,h,sx,ox,oy].join('/');
+  const key=[w,h,sx,ox,oy,daylight].join('/');
   const assets=Object.values(map.buildings).map(house=>house.asset);
-  const animated=assets.some(asset=>asset?.motion.playing);
   const hit=viewportCache?.key===key&&viewportCache.scene===s&&
     assets.every((asset,i)=>asset===viewportCache.assets[i]);
   if(!hit){
@@ -272,16 +336,17 @@ function paintBackground(g,cam,s,t){
     const image=c&&c.width===w&&c.height===h?c:canvasFor(w,h);
     const target=image.getContext('2d',{alpha:false});
     terrain(target,cam,s);
-    if(!animated)paintEdits(target,cam,s,t);
+    paintEdits(target,cam,s,t,false);
     viewportCache={key,scene:s,image,assets};
   }
   g.drawImage(viewportCache.image,0,0);
-  if(animated)paintEdits(g,cam,s,t);
+  paintEdits(g,cam,s,t,true);
 }
 function paint(g,cam,s,t){
   paintBackground(g,cam,s,t);
   const pen=brush(g,cam,s),{glyph,glow}=pen;
   for(const l of s.lights){
+    if(daylight&&l.ink===GOLD)continue;
     if(l.house){
       const asset=map.buildings[l.house].asset;
       const windows=asset?.partsState.House_01.windows;
@@ -291,7 +356,7 @@ function paint(g,cam,s,t){
     const pulse=weather===3?.67+.32*cos(t*4):.88+.12*sin(t*2+l.u);
     glow(l.u,l.v,l.size,l.strength*pulse,weather===3?MAGIC:l.ink);
   }
-  for(const [x,y,a] of s.embers){
+  if(!daylight)for(const [x,y,a] of s.embers){
     const u=x+2.6*sin(t*.73+a)-(weather===2?gust(t)*11:0),v=y+1.6*cos(t*.62+a);
     const k=.5+.5*sin(t*1.37+a);
     if(weather!==1){glow(u,v,3.3,k*.46,MAGIC);glyph('+',u,v,MAGIC,6+9*k,1.3)}

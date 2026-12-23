@@ -25,16 +25,18 @@
 <body>
 <header>
   <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 30 10 16 18 2 10Z M2 15l14 8 14-8M2 20l14 8 14-8"/></svg>GLYPH ENGINE</div>
-  <div class="title">The Crossing <small>0.3.1</small></div>
+  <div class="title">The Crossing <small>0.4.0</small></div>
   <div class="actions">
     <select id="destination" aria-label="Перейти к месту">
       <option value="">Вся крепость</option>
       <option value="keep">Главный замок</option>
       <option value="church">Церковь</option>
+      <option value="graves">Старый погост</option>
       <option value="market">Рынок</option>
       <option value="bridge">Мост</option>
       <option value="mill">Мельница</option>
       <option value="barn">Ферма</option>
+      <option value="goats">Загон с козами</option>
       <option value="forest">Опушка</option>
     </select>
     <button id="open" class="primary" aria-controls="studio" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 11 12 3 21 11M5 10v11h14V10M10 21v-7h4v7"/></svg>Изменить дом</button>
@@ -43,13 +45,14 @@
 <main>
   <section id="stage" aria-label="The Crossing">
     <canvas id="view" aria-label="Карта поселения. Выберите дом на карте или кнопкой «Изменить дом»."></canvas>
-    <div id="map-info"><b>MOONRISE</b> / Лунная крепость</div>
+    <div id="map-info"><b id="sky">MOONRISE</b> / Лунная крепость</div>
     <div id="marker" hidden><span id="target-name"></span></div>
     <div id="notice" role="status" hidden></div>
     <button id="show" hidden title="Показать интерфейс (H)">Меню</button>
     <footer>
       <div class="bar">
         <button id="pause" title="Пауза или пуск (пробел)"></button>
+        <button id="daylight" title="Переключить день и ночь (D)" aria-label="Включить день"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg><span id="period">Ночь</span></button>
         <button id="weather" title="Переключить погоду (P)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4M4 4l3 3m10 10 3 3M4 20l3-3M17 7l3 3"/></svg><span id="weatherName">Ясно</span></button>
       </div>
       <div class="bar">
@@ -64,7 +67,7 @@
   </section>
   <aside id="studio" hidden aria-label="Редактор дома">
     <div class="panel-top">
-      <div class="row"><h1>Мастерская</h1><small>STUDIO 0.0.12</small><button id="close" aria-label="Закрыть редактор">×</button></div>
+      <div class="row"><h1>Мастерская</h1><small>STUDIO 0.0.13</small><button id="close" aria-label="Закрыть редактор">×</button></div>
       <div class="row"><select id="target" aria-label="Дом на карте"></select>
       <button id="locate" title="Показать выбранный дом на карте">На карте</button></div>
     </div>
@@ -78,6 +81,27 @@
       <section>
         <div class="row"><h2>Часть модели</h2><span id="material-target"></span></div>
         <div id="parts"></div>
+        <div class="row"><h2>Движение</h2><span id="motion-state">Стоп-кадр</span></div>
+        <div class="transport" role="group" aria-label="Движение модели">
+        <button id="play" type="button">▶ Пуск</button>
+        <label for="animation">Движение</label>
+        <select id="animation">
+          <option value="material" selected>По эффектам</option>
+          <option value="instability">Instability</option>
+          <option value="noise">Digital Noise</option>
+          <option value="signal">Signal Drift</option>
+          <option value="flow">Data Flow</option>
+          <option value="glitch">Micro Glitch</option>
+          <option value="off">Выкл.</option>
+        </select>
+        <label for="speed">Скорость</label>
+        <select id="speed">
+          <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+          <option selected value="1">1×</option><option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+      </div>
+        <div class="presets" id="presets"></div>
         <div class="control">
           <label for="material-character-set">Символы</label>
           <select id="material-character-set">
@@ -94,8 +118,7 @@
         <div class="row"><button id="random-material">Случайный материал</button><button id="reset-material">Сбросить материал</button></div>
       </section>
       <details>
-        <summary>Эффекты материала</summary>
-        <div class="presets" id="presets"></div>
+        <summary>Настроить эффекты</summary>
         <div id="material-fields"></div>
       </details>
       <details><summary>Модель и сетка</summary>
@@ -148,26 +171,8 @@
         </div>
 
       </details>
-      <details><summary>Анимация и GIF</summary>
-        <div class="transport" role="group" aria-label="Animation">
-        <button id="play" type="button">▶ Пуск</button>
-        <label for="animation">Движение</label>
-        <select id="animation">
-          <option value="instability">Instability</option>
-          <option value="noise">Digital Noise</option>
-          <option value="signal">Signal Drift</option>
-          <option value="flow">Data Flow</option>
-          <option value="glitch">Micro Glitch</option>
-          <option value="off">Выкл.</option>
-        </select>
+      <details><summary>Экспорт GIF и статистика</summary>
         <button id="export-gif" type="button" title="640 × 640 · 6 s · 15 fps" aria-live="polite">Скачать GIF</button>
-        <label for="speed">Скорость</label>
-        <select id="speed">
-          <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
-          <option selected value="1">1×</option><option value="1.5">1.5×</option>
-          <option value="2">2×</option>
-        </select>
-      </div>
       <dl class="stats" aria-label="Render statistics">
         <div><dt>Сетка</dt><dd id="stat-mode">—</dd></div>
         <div><dt>Ячеек</dt><dd id="stat-cells">—</dd></div>

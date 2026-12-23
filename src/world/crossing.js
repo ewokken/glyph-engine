@@ -21,6 +21,18 @@ function changeWeather(){
   dirty=true;
 }
 $('weather').onclick=changeWeather;
+$('daylight').onclick=()=>{
+  if(busy)return;
+  setLight(!daylight);
+  $('sky').textContent=daylight?'DAYLIGHT':'MOONRISE';
+  $('period').textContent=daylight?'День':'Ночь';
+  $('daylight').setAttribute('aria-label',daylight?'Включить ночь':'Включить день');
+  $('daylight').querySelector('svg').innerHTML=daylight
+    ?'<circle cx="12" cy="12" r="4"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4M4 4l3 3m10 10 3 3M17 7l3-3M4 20l3-3"/>'
+    :'<path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/>';
+  if(!studio.hidden)render();
+  draw();
+};
 let pointer=null;
 
 const studio=$('studio'),target=$('target'),marker=$('marker');
@@ -44,7 +56,7 @@ function updateTarget(){
   $('undo').disabled=!Object.hasOwn(house,'previous');
   $('restore').disabled=!house.asset;
   $('apply').title='Применить 7 частей · '+house.name;
-  $('summary').textContent=house.asset?'7 частей на карте':'Весь дом · 7 частей';
+  $('summary').textContent=house.asset?(house.asset.motion.playing?'7 частей · в движении':'7 частей на карте'):'Весь дом · 7 частей';
   dirty=true;
 }
 function mark(){
@@ -128,7 +140,8 @@ function changeHouse(action){
   const {ox,oy,sx,sy,w,h:height}=camera;
   if(ox+selected.left*sx<0||ox+selected.right*sx>w||oy+selected.top*sy<0||oy+selected.bottom*sy>height)focusHouse();
   draw();
-  toast(h.name+' · '+({apply:'применены все 7 частей',undo:'изменение отменено',reset:'возвращён исходный вид'})[action]);
+  const suffix=action==='apply'&&h.asset.motion.playing?(playing?' · в движении':' · сцена на паузе'):'';
+  toast(h.name+' · '+({apply:'применены все 7 частей',undo:'изменение отменено',reset:'возвращён исходный вид'})[action]+suffix);
 }
 $('apply').onclick=()=>changeHouse('apply');
 $('undo').onclick=()=>changeHouse('undo');
@@ -174,7 +187,7 @@ $('destination').onchange=()=>{
   const id=$('destination').value;
   if(!id){fit();return}
   const [u,v]=worldPoint(...map.landmarks[id]);
-  zoom=id==='keep'?1.9:2.55;panX=u-C;panY=v-H/2;
+  zoom=id==='keep'?1.9:id==='graves'||id==='goats'?3.6:2.55;panX=u-C;panY=v-H/2;
   cameraChanged();
 };
 $('pause').onclick=()=>{playing=!playing;statusUI()};
@@ -243,7 +256,7 @@ window.onkeydown=e=>{
     return;
   }
   if(e.target.matches('input,select,textarea,summary')||e.code==='Space'&&e.target.matches('button'))return;
-  const id=({Space:'pause',KeyP:'weather',KeyH:'hide'})[e.code];
+  const id=({Space:'pause',KeyD:'daylight',KeyP:'weather',KeyH:'hide'})[e.code];
   if(id){e.preventDefault();$(id).click()}
 };
 setup();resize();statusUI();

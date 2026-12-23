@@ -1,10 +1,44 @@
 "use strict";
 
 // Only the current glyph is changed. Material settings stay editable during playback.
-const motion = { mode: "instability", time: 0, speed: 1, playing: false };
+const motion = { mode: "material", time: 0, speed: 1, playing: false };
+// The material itself drives the motion. Protected parts and plain surfaces stay still.
+function hasEffects(m) {
+  return !!(m.distortion || m.clusters || m.densityField || m.jitter || m.scale ||
+    m.rotation || m.variation || m.shift || m.fragmentation);
+}
+function materialFrame(g, style, col, row, x, y, t) {
+  if (!hasEffects(style)) return g;
+  const phase = hash32(gridKey(style.effectSeed, col, row)) / uint32Range;
+  const strip = Math.floor(row / 2);
+  const band = hash32(gridKey(style.effectSeed, 0, strip)) / uint32Range;
+  const wave = Math.sin(5.1*t - y*16 + Math.sin(x*5) + band);
+  const sweep = ((t*.48 + 1 - y*.78 + x*.09) % 1 + 1) % 1;
+  const pulse = Math.max(0, 1 - Math.abs(sweep - .5) * 8);
+  const jitter = Math.sin(phase*37 + t*13);
+  const strength = Math.min(1,t*5);
+  const corrupt = style.shift/100, dissolve = style.fragmentation/100;
+  const impulse = Math.max(0, Math.sin(t*5.2 + 17*band)) ** 5;
+  g.dx += strength * (corrupt * (band < .5 ? -1 : 1) * (3.4*impulse + pulse)
+    + style.jitter*.009*jitter + style.distortion*.006*wave);
+  g.dy += strength * (style.jitter*.006*Math.cos(23*phase+t*11) - dissolve*(1+wave)*1.45);
+  g.rotation += strength * style.rotation*.006*jitter;
+  g.scale *= 1 + strength * style.scale*.0035*wave;
+  const energy = Math.max(style.distortion,style.jitter,style.variation,style.shift,style.clusters,style.fragmentation)/100;
+  if (phase < energy*(.19 + .56*pulse + corrupt*impulse)) {
+    const k=gridKey(style.effectSeed,col,row);
+    const step=Math.floor(t*(4+corrupt*9)+band);
+    g.text=style.glyphs[hash32(k ^ Math.imul(step,0x9e3779b1)) % style.glyphs.length];
+  }
+  const gain = Math.max(.06,1+strength*(energy*(2.85*pulse+.26*wave) +
+    corrupt*impulse*(phase<.42?-1:2.5) + style.variation*.009*jitter));
+  g.color=glyphColor(parseInt(g.color.slice(1,3),16),gain);
+  return g;
+}
 function animateGlyph(g, style, col, row, x, y, playback = motion, seedValue = settings.seed) {
   const { mode, time: t } = playback;
   if (!t || mode === "off") return g;
+  if (mode === "material") return materialFrame(g,style,col,row,x,y,t);
   const mix = mode === "instability";
   const key = gridKey(style.effectSeed, col, row);
   const phase = hash32(key) / uint32Range;

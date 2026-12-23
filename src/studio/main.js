@@ -56,6 +56,7 @@ const scenes = Object.fromEntries(objects.map(object => {
 
 // A painter owns its state. Rendering one snapshot cannot mutate another
 // house, the editor, or an in-progress GIF.
+const projectedGrids = new WeakMap();
 function objectPainter(context, { settings, partsState, motion }, tint) {
   function glyphStyle(objectId, face) {
     const material = resolveMaterial(face, partsState[objectId][face.part], settings.characterSet, settings.density);
@@ -79,7 +80,7 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
   }
 
   function drawCell(style, column, row, x, y, columnStep, rowStep, baselineOffset, worldX, worldY) {
-    let glyph = computeGlyph(style, column, row);
+    let glyph = computeGlyph(style, column, row, motion.mode === "material" ? motion.time : 0);
     if (glyph && motion.time) {
       const scene = scenes[settings.object];
       const height = scene.bounds.bottom - scene.bounds.top;
@@ -129,23 +130,30 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
       cellWidth = pitch;
       cellHeight = pitch / cell;
     }
-    const cellsByFace = new Map();
-    let potential = 0;
-    let drawn = 0;
+    const key = [scale, cellWidth, cellHeight].join("/");
+    let grid = projectedGrids.get(surfaces);
+    if (!grid || grid.key !== key) {
+      const cellsByFace = new Map();
+      let potential = 0;
 
-    // Сетка привязана к центру координат сцены, на ячейку приходится один символ.
-    for (let row = Math.ceil(bounds.top * scale / cellHeight); row <= Math.floor(bounds.bottom * scale / cellHeight); row++) {
-      const y = row * cellHeight;
-      for (let column = Math.ceil(bounds.left * scale / cellWidth); column <= Math.floor(bounds.right * scale / cellWidth); column++) {
-        const x = column * cellWidth;
-        const face = nearestFace(surfaces, x / scale, y / scale);
-        if (!face) continue;
-        if (!cellsByFace.has(face)) cellsByFace.set(face, []);
-        cellsByFace.get(face).push([column, row, x, y]);
-        potential++;
+      // Сетка привязана к центру координат сцены, на ячейку приходится один символ.
+      for (let row = Math.ceil(bounds.top * scale / cellHeight); row <= Math.floor(bounds.bottom * scale / cellHeight); row++) {
+        const y = row * cellHeight;
+        for (let column = Math.ceil(bounds.left * scale / cellWidth); column <= Math.floor(bounds.right * scale / cellWidth); column++) {
+          const x = column * cellWidth;
+          const face = nearestFace(surfaces, x / scale, y / scale);
+          if (!face) continue;
+          if (!cellsByFace.has(face)) cellsByFace.set(face, []);
+          cellsByFace.get(face).push([column, row, x, y]);
+          potential++;
+        }
       }
-    }
 
+      grid = { key, cellsByFace, potential };
+      projectedGrids.set(surfaces, grid);
+    }
+    const { cellsByFace, potential } = grid;
+    let drawn = 0;
     for (const [face, cells] of cellsByFace) {
       const style = glyphStyle(id, face);
       context.save();
@@ -343,6 +351,7 @@ for (const [field, { label, max }] of Object.entries(materialFields)) {
   materialSliders[field] = { input, output };
   const update = () => {
     setMaterialValue(currentMaterials(), field, input.valueAsNumber);
+    if (field !== "density" && field !== "brightness") followEffects();
     syncMaterialControls();
     render();
   };
@@ -361,6 +370,7 @@ for (const preset of Object.keys(effectPresets)) {
   button.textContent = preset;
   button.onclick = () => {
     applyEffectPreset(currentMaterials(), preset);
+    followEffects(true);
     syncMaterialControls();
     render();
   };
@@ -376,11 +386,13 @@ document.getElementById("random-material").onclick = () => {
   for (const [part, material] of Object.entries(partsState[settings.object])) {
     if (selectedPart === null || selectedPart === part) randomizeMaterial(part, material);
   }
+  followEffects(true);
   syncMaterialControls();
   render();
 };
 document.getElementById("reset-material").addEventListener("click", () => {
   resetMaterials(currentMaterials());
+  followEffects();
   syncMaterialControls();
   render();
 });
@@ -404,6 +416,7 @@ for (const name of ["object", "mode", "characterSet"]) {
     settings[name] = controls[name].value;
     if (name === "object") {
       selectedPart = null;
+      followEffects();
       syncControls();
       syncParts();
       syncMaterialControls();
@@ -441,7 +454,8 @@ document.getElementById("random").addEventListener("click", () => {
 document.getElementById("reset").addEventListener("click", () => {
   setPlaying(false);
   motion.time = 0;
-  animation.value = motion.mode = "instability";
+  animation.value = motion.mode = "material";
+  holdFrame = false;
   speed.value = "1";
   motion.speed = 1;
   play.disabled = speed.disabled = false;
@@ -462,7 +476,14 @@ new ResizeObserver(render).observe(canvas);
 const play = document.getElementById("play");
 const animation = document.getElementById("animation");
 const speed = document.getElementById("speed");
-let pendingFrame, lastFrame = null;
+let pendingFrame, lastFrame = null, holdFrame = false;
+function followEffects(preset = false) {
+  if (motion.mode !== "material") return;
+  const active = Object.values(partsState[settings.object]).some(hasEffects);
+  if (!active) motion.time = 0;
+  if (preset && active) holdFrame = false;
+  setPlaying(active && !holdFrame);
+}
 
 function tick(now) {
   if (lastFrame === null) lastFrame = now;
@@ -470,7 +491,7 @@ function tick(now) {
   if (elapsed >= 1000 / 30 - 1) {
     motion.time += Math.min(elapsed, 150) * 0.001 * motion.speed;
     lastFrame = now;
-    render();
+    if (!document.getElementById("studio").hidden) render();
   }
   pendingFrame = requestAnimationFrame(tick);
 }
@@ -479,14 +500,24 @@ function setPlaying(value) {
   motion.playing = value;
   lastFrame = null;
   play.textContent = value ? "Ⅱ Пауза" : "▶ Пуск";
+  document.getElementById("motion-state").textContent = value ? "В движении" : motion.mode === "off" ? "Выкл." : "Стоп-кадр";
   if (value && !document.hidden) pendingFrame = requestAnimationFrame(tick);
 }
-play.onclick = () => setPlaying(!motion.playing);
+play.onclick = () => {
+  if (!motion.playing && motion.mode === "material" && !Object.values(partsState[settings.object]).some(hasEffects)) {
+    animation.value = motion.mode = "instability";
+    motion.time = 0;
+  }
+  holdFrame = motion.playing;
+  setPlaying(!motion.playing);
+};
 animation.onchange = () => {
   motion.mode = animation.value;
+  holdFrame = false;
   motion.time = 0;
   play.disabled = speed.disabled = motion.mode === "off";
-  setPlaying(!play.disabled);
+  if (motion.mode === 'material') followEffects();
+  else setPlaying(!play.disabled);
   render();
 };
 speed.onchange = () => { motion.speed = Number(speed.value); };
