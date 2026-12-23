@@ -103,6 +103,11 @@ summary{cursor:pointer}
  .row+.row{margin:0}
  #viewport:not(.big){height:14vh}
 }
+
+#palette{position:absolute;left:9px;top:9px;font-size:12px}
+#studio #palette{min-height:26px}
+#viewport{background:#040812}
+@media(max-width:720px){#destination{max-width:118px}#palette{font-size:10px}}
 </style>
   
   
@@ -122,16 +127,23 @@ summary{cursor:pointer}
 <body>
 <header>
   <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 30 10 16 18 2 10Z M2 15l14 8 14-8M2 20l14 8 14-8"/></svg>GLYPH ENGINE</div>
-  <div class="title">The Crossing <small>0.2.0</small></div>
+  <div class="title">The Crossing <small>0.3.0</small></div>
   <div class="actions">
-    <button id="next" title="Создать другую карту (N)"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 9a8 8 0 0 1 15 2M4 13a8 8 0 0 0 15 2"/></svg>Новая карта</button>
+    <select id="destination" aria-label="Перейти к месту">
+      <option value="">Вся крепость</option>
+      <option value="keep">Главный замок</option>
+      <option value="church">Церковь</option>
+      <option value="market">Рынок</option>
+      <option value="bridge">Мост</option>
+      <option value="forest">Опушка</option>
+    </select>
     <button id="open" class="primary" aria-controls="studio" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 11 12 3 21 11M5 10v11h14V10M10 21v-7h4v7"/></svg>Изменить дом</button>
   </div>
 </header>
 <main>
   <section id="stage" aria-label="The Crossing">
     <canvas id="view" aria-label="Карта поселения. Выберите дом на карте или кнопкой «Изменить дом»."></canvas>
-    <div id="map-info"><b>MOONRISE</b> / <span id="district"></span> · #<span id="num"></span></div>
+    <div id="map-info"><b>MOONRISE</b> / Лунная крепость</div>
     <div id="marker" hidden><span id="target-name"></span></div>
     <div id="notice" role="status" hidden></div>
     <button id="show" hidden title="Показать интерфейс (H)">Меню</button>
@@ -152,12 +164,13 @@ summary{cursor:pointer}
   </section>
   <aside id="studio" hidden aria-label="Редактор дома">
     <div class="panel-top">
-      <div class="row"><h1>Мастерская</h1><small>STUDIO 0.0.10</small><button id="close" aria-label="Закрыть редактор">×</button></div>
+      <div class="row"><h1>Мастерская</h1><small>STUDIO 0.0.11</small><button id="close" aria-label="Закрыть редактор">×</button></div>
       <div class="row"><select id="target" aria-label="Дом на карте"></select>
       <button id="locate" title="Показать выбранный дом на карте">На карте</button></div>
     </div>
     <div id="viewport">
       <canvas id="preview"></canvas>
+      <button id="palette" aria-pressed="true" title="Переключить вид дома в мастерской и GIF">Цвет сцены</button>
       <button id="enlarge" aria-label="Увеличить предпросмотр" aria-pressed="false">⤢</button>
       <small><span id="stat-glyphs"></span> знаков</small>
     </div>
@@ -912,6 +925,919 @@ function animateGlyph(g, style, col, row, x, y, playback = motion, seedValue = s
   return g;
 }
 </script>
+<script id="landscape-module">
+"use strict";
+const detail=2,W=504*detail,H=156*detail,C=W/2,cell=.64,TAU=Math.PI*2;
+const {floor,round,abs,min,max,cos,sin,exp,pow,sqrt,hypot}=Math;
+const clamp=(a,b=0,c=1)=>max(b,min(c,a));
+const mix=(a,b,u)=>a+(b-a)*u;
+function randomStream(n){
+  return (a=0,b=1)=>{
+    n=(Math.imul(n,1664525)+1013904223)>>>0;
+    return mix(a,b,n/4294967296);
+  };
+}
+function layer(w,h){
+  const c=document.createElement('canvas');
+  c.width=w;c.height=h;
+  return c.getContext('2d',{willReadFrequently:true});
+}
+const SCENE_SEED=7320,deck=2,homeZ=31.5;
+const BLOCK=0,WATER=1,MEADOW=2,TRAIL=3,BRIDGE=4,COURT=5;
+const code='10=~+%#[]/<>?{}*';
+const U=3.25*detail,V=U*cell/sqrt(3),origin=157;
+function worldPoint(x,y,z){
+  return [C+(x-z)*U,origin+(x+z-2*y)*V,x+y+z];
+}
+function onPlane(u,v,y){
+  const a=(u-C)/U,b=(v-origin)/V+2*y;
+  return [(a+b)/2,(b-a)/2];
+}
+// One plan in world coordinates. Front doors face +Z. Road segments are
+// shared by paving, lampposts and walking routes, including the bridge.
+function geography(){
+  const buildings={},roads=[],woods=[],refuges=[[-11,35],[9,36],[16,34]];
+  const house=(id,name,x,z)=>{buildings[id]={id,name,x,z,baseY:deck,type:'House_01'}};
+  house('cottage-west','Дом ткача',-14,-1);
+  house('mill','Дом мельника',-14,9);
+  house('baker','Пекарня',-6,11);
+  house('cottage-east','Дом писца',14,-2);
+  house('potter','Дом гончара',14,7);
+  house('herbalist','Дом травницы',7,12);
+  const road=(a,b,width=1)=>roads.push({a,b,width});
+  road([0,5],[0,32],1.6);
+  road([-17,5],[17,5],1.28);
+  road([-7,-3],[-7,5],1.38);
+  road([8,-8],[8,5],1.22);
+  road([-16,15],[16,15]);
+  road([-10,5],[-10,15]);
+  road([10,5],[10,15]);
+  for(const h of Object.values(buildings))road([h.x,h.z+1.6],[h.x,h.z<2?5:15],.83);
+  road([0,32],[6,42],1.55);
+  road([6,42],[4,53],1.4);
+  const trees=randomStream(SCENE_SEED+91);
+  for(let x=-78;x<78;x+=1.75)for(let z=-78;z<78;z+=1.75){
+    const a=x+trees(-.72,.72),b=z+trees(-.72,.72),edge=max(abs(a),abs(b));
+    if(edge<29||b>28&&abs(a-4)<6||b>28&&b<40&&a> -17&&a<22)continue;
+    const density=clamp((edge-31+3*sin(a*.25)+2*cos(b*.3))/23,0,.24);
+    if(trees()>density)continue;
+    const [u,v]=worldPoint(a,deck,b);
+    if(u< -12||u>W+12||v<0||v>H+40)continue;
+    woods.push({x:a,z:b,h:trees(3.2,8.2),far:edge>42});
+  }
+  for(const [x,z] of refuges)woods.push({x:x+2,z:z+1,h:5});
+  const landmarks={keep:[-7,10,-8],church:[9,7,-12],market:[1,3,0],bridge:[0,2,24],forest:[2,2,36]};
+  return {seed:SCENE_SEED,landmarks,buildings,roads,woods,refuges};
+}
+function roadAt(map,x,z){
+  for(const {a:[ax,az],b:[bx,bz],width} of map.roads){
+    if(x<min(ax,bx)-width||x>max(ax,bx)+width||z<min(az,bz)-width||z>max(az,bz)+width)continue;
+    const dx=bx-ax,dz=bz-az,t=clamp(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz));
+    if((x-ax-dx*t)**2+(z-az-dz*t)**2<=width**2)return true;
+  }
+  return false;
+}
+function ground(map,x,z){
+  const edge=max(abs(x),abs(z));
+  if(edge>21&&edge<28)return z>21&&abs(x)<=2.15?BRIDGE:WATER;
+  if((edge<=21||z>=28&&abs(x)<12)&&roadAt(map,x,z))return TRAIL;
+  if(edge>21)return MEADOW;
+  if(edge>19.2)return BLOCK;
+  return x>=-4&&x<=6&&z>=-5&&z<=5?TRAIL:COURT;
+}
+// A projected cell keeps the nearest surface along the camera ray.
+// Packed style = 8-bit glyph plus a 4-bit intensity and a palette index.
+const style=(ch,v,ink)=>ch.charCodeAt(0)|(clamp(round(v),1,15)<<8)|(ink<<12);
+const STONE=0,ROOF=1,ICE=2,GOLD=3,LEAF=4,LAKE=5,FLAG=6,SOIL=7,
+      MAGIC=8,FOAM=9,SLATE=10,BARK=11,INK=12,RUNE=13;
+function world(map){
+  const {seed}=map,r=randomStream(seed),pick=s=>s[floor(r()*s.length)];
+  const cells=new Uint16Array(W*H),depth=new Float32Array(W*H).fill(-999);
+  const wet=new Uint8Array(W*H),mirror=new Uint16Array(W*H);
+  const crowns=[],chimneys=[],flags=[],lights=[],stems=[],spray=[],embers=[];
+
+  const put=(u,v,d,ch,l,m)=>{
+    u=round(u);v=round(v);
+    if(u<0||u>=W||v<0||v>=H)return;
+    const i=u+v*W;
+    if(d<depth[i]-.0001)return;
+    depth[i]=d;cells[i]=ch===' '?0:style(ch,l,m);wet[i]=0;
+  };
+  function light(x,y,z,size,strength,ink=GOLD){
+    const [u,v,d]=worldPoint(x,y,z);lights.push({u,v,d,size,strength,ink});
+  }
+  // Rasterise planar faces in local face coordinates; interpolate true depth
+  // before choosing a glyph. Reproject submerged mirror geometry into the lake.
+  function face(A,B,D,material,triangle=false,reflect=true){
+    for(let pass=0;pass<=(reflect?1:0);pass++){
+      const vertex=p=>worldPoint(p[0],pass?-p[1]:p[1],p[2]);
+      const [x,y,d]=vertex(A),b=vertex(B),c=vertex(D);
+      const bx=b[0]-x,by=b[1]-y,cx=c[0]-x,cy=c[1]-y;
+      const det=bx*cy-cx*by;
+      if(abs(det)<1e-5)continue;
+      const x0=max(0,Math.ceil(x+min(0,bx)+min(0,cx))),x1=min(W-1,floor(x+max(0,bx)+max(0,cx)));
+      const y0=max(0,Math.ceil(y+min(0,by)+min(0,cy))),y1=min(H-1,floor(y+max(0,by)+max(0,cy)));
+      for(let v=y0;v<=y1;v++)for(let u=x0;u<=x1;u++){
+        const a=((u-x)*cy-(v-y)*cx)/det,k=((v-y)*bx-(u-x)*by)/det;
+        if(a<0||k<0||a>1||k>1||(triangle&&a+k>1))continue;
+        const i=v*W+u;
+        const z=d+(b[2]-d)*a+(c[2]-d)*k;
+        if(pass){
+          if(wet[i]&&z>mirrorDepth[i]){
+            mirrorDepth[i]=z;mirror[i]=material(a,k,u,v);
+          }
+        }else if(z>=depth[i]-.0001){
+          depth[i]=z;cells[i]=material(a,k,u,v);wet[i]=0;
+        }
+      }
+    }
+  }
+  const mirrorDepth=new Float32Array(W*H).fill(-999);
+  // Stone terrace, lowered water and raised outer banks. Resolve the deck
+  // first so paving and bridge entrances share their elevation exactly.
+  for(let v=0;v<H;v++)for(let u=0;u<W;u++){
+    const i=v*W+u,[x,z]=onPlane(u,v,deck);
+    const tile=ground(map,x,z),edge=max(abs(x),abs(z));
+    if(tile===WATER||tile===BRIDGE){
+      const [a,b]=onPlane(u,v,0);
+      depth[i]=a+b;wet[i]=1;
+      const rim=max(abs(a),abs(b))>27.55||edge<21.45;
+      const wave=sin(a*.55+b*.48)+cos(b*1.7);
+      cells[i]=style(rim?pick('~~=_.'):pick('~-_=..~= '),rim?15:r(8,14)+wave,rim?FOAM:LAKE);
+      continue;
+    }
+    depth[i]=x+z+deck;
+    if(tile===MEADOW){
+      // Two strips of grain give the approach a field before the tree line.
+      if(z>29.7&&z<38.8&&(x> -15&&x< -5||x>7&&x<16)){
+        const furrow=floor((x+17)*3)%3;
+        const ear=sin(8*z+3*x)>0;
+        cells[i]=style(furrow?pick(ear?'v!;Y':'|/,:'):'.',furrow?r(8,14):4,ear?GOLD:SOIL);
+        if(furrow&&r()<.032)stems.push({u,v,d:depth[i],l:11,grain:true});
+        continue;
+      }
+      const field=sin(x*.48+z*.13)+sin(z*.72+.5*sin(x*.32));
+      const bank=edge<28.48;
+      const shade=clamp(1-(edge-33)/28,.4,1);
+      const blade=bank?pick('+~=#'):pick(" .,v'/%iw;: .");
+      cells[i]=style(blade,bank?12:(r(6,12)+field*1.7)*shade,bank?RUNE:LEAF);
+      if(edge<38&&r()<.015)stems.push({u,v,d:depth[i],l:8,flower:r()<.18});
+    }else if(tile===TRAIL){
+      const seam=floor(x*2+floor(z*2)%2*.5)%3===0;
+      cells[i]=style(seam?pick('=+%#'):pick(':++_-=.'),r(10,15),edge>28?BARK:GOLD);
+    }else{
+      const green=edge>16||x< -9||x>10;
+      cells[i]=style(pick(green?' .;:,   ':'.  .:-_  '),r(4,8),green?LEAF:SLATE);
+    }
+  }
+  function block(x,z,base,w,b,h,kind){
+    const l=x-w/2,q=x+w/2,j=z-b/2,f=z+b/2,top=base+h;
+    for(let side=0;side<2;side++){
+      const length=side?b:w;
+      const masonry=(a,k,u,v)=>{
+        const col=floor(a*length*3.2),row=floor((1-k)*h*2.35);
+        const tone=(side?6.6:12.3)+r(-1.6,1.6)-1.5*(1-k);
+        if(kind==='lamp')return style(pick('#M@'),15,GOLD);
+        if(kind==='produce')return style(pick('o@+'),13,GOLD);
+        if(kind==='well')return style('~',14,FOAM);
+        if(kind==='chapel'){
+          const span=abs((a*round(length/3))%1-.5);
+          if(span<.19&&k>.19&&k<.91-span*1.25)
+            return style(span<.027?'|':pick('#%+'),15,span<.027?BARK:GOLD);
+          return style(row%2?pick('::+%'):pick('=.-_'),tone+2,STONE);
+        }
+        if(kind==='rock')return style(pick('|!:/\\#.%'),tone*.73+sin(col*.37)*2,SOIL);
+        if(kind==='wood')return style(row%3===0?'=':pick('|#:'),tone,SOIL);
+        if(kind==='gate'&&!side&&abs(a-.5)<.225&&k<.83-abs(a-.5)*1.3)
+          return style(pick('MH%@'),15,GOLD);
+        if(a<.055||a>.945)return style('|',side?9:15,STONE);
+        if(row%8===0||row===1)return style(row?'=':'_',tone+3,STONE);
+        if(kind!=='rampart'&&col%6<2&&row%8>1&&row%8<7){
+          const bright=(floor(col/6)+floor(row/8)*3+round(x+z))%5!==0;
+          return style(row%8===2?'^':row%8===6?'U':'#',bright?15:3,bright?GOLD:STONE);
+        }
+        return style(row%2?pick(':+%#'):pick('_=-:'),tone,STONE);
+      };
+      face(side?[q,base,f]:[l,base,f],side?[q,base,j]:[q,base,f],side?[q,top,f]:[l,top,f],masonry);
+    }
+    face([l,top,j],[q,top,j],[l,top,f],(a,k)=>style(pick(kind==='wood'?'#-||=':kind==='well'?'~~=_':'%#+:-'),r(10,15),kind==='wood'?BARK:kind==='well'?FOAM:kind==='produce'||kind==='lamp'?GOLD:STONE),false,false);
+  }
+  function roof(x,z,y,w,b,h,gable){
+    const l=x-w/2,q=x+w/2,j=z-b/2,f=z+b/2;
+    const tile=side=>(a,k,u,v)=>style(k<.07?'=':a<.05||a+k>.96?(side?'\\':'/'):pick(side?'/\\:x':'+xX/#'),(side?6:13.6)+r(-2,2)+((floor(k*h*2)%4===0)?2:0),ROOF);
+    if(gable){
+      face([l,y,f],[q,y,f],[x,y+h,f],(a,k)=>style(a<.1||a+k>.9?'#':pick('+=|%'),12,BARK),true);
+      face([q,y,f],[q,y,j],[x,y+h,f],(a,k)=>style(k<.04||k>.95?'=':pick('/#xX:'),r(7,13),ROOF));
+    }else{
+      face([l,y,f],[q,y,f],[x,y+h,z],tile(false),true);
+      face([q,y,f],[q,y,j],[x,y+h,z],tile(true),true);
+    }
+  }
+  function pine(x,z,base,h,far=false){
+    const [u,v,d]=worldPoint(x,base,z);
+    const rows=round(h*2.4*detail);
+    const sway=!far||rows>11*detail;
+    if(sway)crowns.push([round(u),round(v-rows),d+rows/(2.4*detail)+.25,rows,far?SLATE:LEAF]);
+    for(let i=sway?3:0;i<rows-2;i++){
+      const branch=(i%8)/7;
+      const w=floor((i+2)*.51*(.65+.35*branch));
+      for(let j=-w;j<=w;j++){
+        const rim=abs(j)===w;
+        const ink=far?SLATE:LEAF;
+        const shade=(far?.73:1)*(j<0?10:5.5)+3*branch;
+        const ch=rim?(j<0?'/':'\\'):j===0?'|':pick(j<0?'/+v^*':'v:;./');
+        put(u+j,v-rows+i,d+(rows-i)/(2.4*detail)+.25,ch,shade+r(-2,1.5),ink);
+      }
+    }
+    put(u,v,d+.1,'|',9,BARK);
+  }
+  function tower(x,z,base,w,h,top,flag=false){
+    block(x,z,base,w,w,h,'tower');
+    block(x,z,base+h-.65,w+.64,w+.64,.7,'rampart');
+    roof(x,z,base+h+.05,w+1,w+1,top,false);
+    const peak=base+h+top+.05;
+    if(flag){
+      const [u,v,d]=worldPoint(x,peak,z);
+      const n=min(6*detail,max(3*detail,round(v)-4*detail));
+      for(let k=0;k<=n;k++)put(u,v-k,d+k/(2*V)+.25,'|',15,ICE);
+      flags.push({u:round(u),v:round(v)-n,d:d+n/(2*V)+.25});
+    }
+    light(x,base+h*.7,z+w/2,5,.25);
+  }
+  for(const p of map.woods)pine(p.x,p.z,deck,p.h,p.far);
+  // Raised curtain wall and parapet. The only interruption faces the bridge.
+  function wall(x,z,n,alongX){
+    const w=alongX?n:1.35,b=alongX?1.35:n;
+    block(x,z,deck,w,b,2.95,'rampart');
+    block(x,z,deck+2.6,w+.24,b+.24,.44,'rampart');
+    for(let i=1;i<n;i+=2){
+      const t=i-n/2;
+      block(x+(alongX?t:0),z+(alongX?0:t),deck+3.04,alongX?1.05:1.3,alongX?1.3:1.05,.88,'rampart');
+    }
+  }
+  block(0,0,-.1,42,42,2.08,'rock');
+  wall(0,-20,40,true);
+  for(const s of [-1,1]){
+    wall(s*20,0,40,false);
+    wall(s*11.4,20,17.2,true);
+    tower(s*20,20,deck,3.8,5.3,3.9,true);
+    tower(s*20,-20,deck,3.8,5.3,3.9,s===1);
+    tower(s*4.25,20,deck,3.55,5.2,3.6);
+    tower(s*20,-6,deck,3.25,4,3);
+  }
+  block(0,20,deck+3.65,5.6,2.65,1.3,'rampart');
+  roof(0,20,deck+4.95,6.1,3.3,1.7,false);
+  for(let i=-6;i<=6;i++){
+    const rise=sqrt(1-(i/6)**2);
+    block(i*.4,20,deck+2.4+rise*1.16,.41,2.6,1.28-rise*1.16,'rampart');
+  }
+  // Great hall, two flanking turrets and a tall central keep.
+  block(-7,-8,deck,12,10,7.3,'tower');
+  block(-7,-8,9.3,12.6,10.6,.64,'rampart');
+  roof(-7,-8,9.94,13,11,4,false);
+  tower(-7,-9,10,5.8,5,5.4,true);
+  tower(-12.4,-12,deck,3.6,8.5,4.2);
+  tower(-1.6,-12,deck,3.6,9,4.6);
+  for(const x of [-12.2,-1.8])tower(x,-3.65,deck,3.8,8.45,5.1,x===-12.2);
+  block(-7,-2.8,deck,4.1,1.9,4.8,'gate');
+  roof(-7,-2.8,6.8,4.75,2.5,2.25,true);
+  for(const x of [-10.2,-3.8]){
+    face([x-.52,6,-2.94],[x+.52,6,-2.94],[x-.52,9.3,-2.94],
+      (a,k)=>style(abs(a-.5)<.1||abs(k-.65)<.07?'+':'#',14,abs(a-.5)<.1||abs(k-.65)<.07?GOLD:FLAG));
+  }
+  // Chapel nave, buttresses, tall lancets, belfry and gilded cross.
+  block(9,-12,deck,6.4,9,5.6,'chapel');
+  roof(9,-12,7.6,7.1,9.7,4.5,true);
+  for(const z of [-16,-13,-10,-8])block(12.32,z,deck,.56,.58,5.5,'rampart');
+  block(8,-7.55,deck,3.45,3.55,4.15,'gate');
+  block(8,-7.55,6.15,3.45,3.55,5.7,'chapel');
+  block(8,-7.55,11.85,3.95,4,.45,'rampart');
+  roof(8,-7.55,12.3,4.3,4.3,5.65,false);
+  const [cu,cv,cd]=worldPoint(8,17.95,-7.55);
+  for(let i=-1;i<=1;i++)for(let j=0;j<15;j++)put(cu+i,cv-j,cd+j/(2*V)+.2,'#',15,GOLD);
+  for(let i=-1;i<=0;i++)for(let j=-7;j<=7;j++)put(cu+j,cv-10+i,cd+2.4,'#',15,GOLD);
+  put(cu,cv-10,cd+2.5,'+',15,ICE);
+  light(8,20,-7.55,4,.48);
+  // Market stalls on the central square. Striped canvas, poles and crates.
+  function stall(x,z,ink){
+    for(const a of [-1,1])for(const b of [-1,1])block(x+a*1.62,z+b,deck,.14,.14,2.5,'wood');
+    block(x,z+.6,deck,3.5,1.1,.9,'wood');
+    const stripe=(a,k)=>style(k<.1?'=':pick('/#%X'),r(11,15),floor(a*7)%2?ICE:ink);
+    face([x-2,4.25,z+1.55],[x+2,4.25,z+1.55],[x-2,5.5,z],stripe);
+    face([x+2,4.25,z+1.55],[x+2,4.25,z-1.55],[x+2,5.5,z],
+      (a,k)=>style(pick('=:#'),9,ink),true);
+    face([x-2,3.85,z+1.55],[x+2,3.85,z+1.55],[x-2,4.25,z+1.55],stripe);
+    for(let i=-2;i<=2;i++)block(x+i*.62,z+.86,2.9,.54,.52,r(.26,.65),'produce');
+    light(x,3.4,z+1.25,3,.62);
+  }
+  stall(-2,-2.9,FLAG);stall(3.35,-2.9,LEAF);stall(3.35,1.8,FLAG);
+  block(-1.9,1.75,deck,2.5,2.4,.42,'rampart');
+  block(-1.9,1.75,2.42,1.9,1.8,.4,'well');
+  // Timber crossing, ropes and lamps from the outer path to the keep.
+  block(0,24,1.32,4.3,8.4,.68,'wood');
+  face([-2.15,deck+.01,28.2],[2.15,deck+.01,28.2],[-2.15,deck+.01,19.8],
+    (a,k)=>style(floor(k*25)%3?'#':'=',r(10,15),a<.09||a>.91?GOLD:BARK));
+  function lamp(x,z){
+    block(x,z,deck,.22,.22,2.45,'wood');
+    block(x,z,deck+2.45,.52,.52,.85,'lamp');
+    roof(x,z,deck+3.3,.88,.88,.5,false);
+    light(x,deck+2.84,z,4.25,.78);
+  }
+  for(const side of [-1,1]){
+    const x=side*2.08;
+    block(x,24.8,deck+.85,.16,7.45,.17,'wood');
+    for(const z of [21.6,24.7,28.2])block(x,z,.1,.38,.38,3,'wood');
+    for(const z of [22,28.2])lamp(x,z);
+  }
+  for(const [x,z] of [[-8.6,0],[-5.4,0],[-11.25,3.45],[-2,6.9],[2,13],[6.35,3.4],[9.6,-4.1],[12,3.6],[-11,16.3],[11.3,16.3],[2.5,33],[-1.8,32]])lamp(x,z);
+
+  for(const [x,z] of [[-13,30],[-5,30],[7,30],[16,30]]){
+    for(let i=0;i<4;i++)block(x,z+2*i,deck,.22,.22,1,'wood');
+    block(x,z+3,deck+.48,.15,6,.22,'wood');
+  }
+  const houses=placeHouses(map,{cells,depth,wet,chimneys,lights});
+  // Fragment the inverted surface normals into horizontal glints.
+  for(let i=0;i<wet.length;i++){
+    if(!wet[i])continue;
+    const u=i%W,v=floor(i/W);
+    const ref=mirror[i+round(1.7*sin(v*1.72)+r(-1,1))];
+    if(ref){
+      const ink=ref>>12;
+      cells[i]=style(pick('_~-=+'),((ref>>8)&15)*.85+r(-2,2),ink===GOLD?GOLD:LAKE);
+    }
+    if(r()<.027/(detail*detail))spray.push([u,v,ref>>12===GOLD?GOLD:FOAM]);
+  }
+  for(let i=0;i<53;i++)embers.push([r(32*detail,W-32*detail),r(40*detail,134*detail),r(0,TAU)]);
+  const wells=[];
+  for(const [x,y] of [[109,66],[333,111],[187,124]]){
+    let best=Infinity,point;
+    for(const [u,v] of spray){
+      const dist=hypot((u-x*detail)*cell,v-y*detail);
+      if(dist<best){point=[u,v,depth[u+W*v]];best=dist}
+    }
+    if(point)wells.push(point);
+  }
+  return {seed,houses,cells,wet,depth,wells,crowns,chimneys,flags,lights,stems,spray,embers};
+}
+</script>
+<script id="houses-module">
+"use strict";
+
+// Studio and the map share one orthographic model. Keep the visible owner
+// even for empty glyphs, so effects never expose an occluded surface.
+const houseScale=1.44;
+function placeHouses(map,{cells,depth,wet,chimneys,lights}){
+  const model=prepareObject(objects.find(o=>o.id==='House_01'));
+  const {left,right,top,bottom}=model.bounds;
+  const k=houseScale*U*Math.SQRT2;
+  const owner=new Uint8Array(W*H),slots=[];
+  for(const {id,x,z,baseY} of Object.values(map.buildings)){
+    const [u,v,d]=worldPoint(x,baseY,z);
+    const slot={id,u,v,k,runs:[],left:u+left*k,right:u+right*k,top:v+top*k*cell,bottom:v+bottom*k*cell};
+    slots.push(slot);
+    for(let row=max(0,Math.ceil(slot.top));row<=min(H-1,slot.bottom);row++){
+      for(let col=max(0,Math.ceil(slot.left));col<=min(W-1,slot.right);col++){
+        const a=(col-u)/k,b=(row-v)/(k*cell);
+        const f=nearestFace(model.surfaces,a,b);
+        if(!f)continue;
+        const i=row*W+col,distance=d+lineValue(f.depth,a,b)*houseScale*sqrt(3);
+        if(depth[i]>distance+.0001)continue;
+        owner[i]=slots.length;depth[i]=distance;wet[i]=0;
+        cells[i]=0; // Painted from the same material layer as Studio.
+      }
+    }
+    chimneys.push(worldPoint(x+.845*houseScale,baseY+4.49*houseScale,z-.585*houseScale));
+    const [lu,lv,ld]=worldPoint(x-1.02*houseScale,baseY+1.65*houseScale,z+1.44*houseScale);
+    lights.push({u:lu,v:lv,d:ld,size:3,strength:.5,ink:GOLD,house:id});
+  }
+  // Build hit regions after resolving overlaps between all neighbours.
+  for(let i=0;i<owner.length;){
+    const n=owner[i],start=i++;
+    if(!n)continue;
+    while(i%W&&owner[i]===n)i++;
+    slots[n-1].runs.push([start%W,floor(start/W),i-start]);
+  }
+  return {owner,slots};
+}
+function houseAt(houses,x,y){
+  if(x<0||y<0||x>=W||y>=H)return null;
+  return houses.slots[houses.owner[floor(y)*W+floor(x)]-1]||null;
+}
+</script>
+<script id="actors-module">
+"use strict";
+// Entity positions are map X/Z, independent of resolution, camera and weather.
+const climates=['Ясно','Дождь','Ветер','Обратный дождь'];
+// Each route is a walk along connected segments of the town street graph.
+const routes=[
+  [[-7,0],[-7,5],[0,5],[0,31]],
+  [[8,-5.5],[8,5],[0,5],[0,15],[7,15],[7,14]],
+  [[-14,1.4],[-14,5],[-10,5],[-10,15],[-14,15],[-14,11.4]],
+  [[14,.4],[14,5],[10,5],[10,15],[14,15],[14,9.4]],
+  [[-6,13.3],[-6,15],[0,15],[0,5],[8,5]],
+  [[-14,5],[14,5]],
+  [[0,31],[0,5],[-10,5],[-10,15],[10,15]],
+  [[0,17],[0,32],[5,40.333]]
+];
+function walkers(){
+  return routes.map((path,i)=>({
+    path,x:path[0][0],z:path[0][1],to:1,dir:1,step:0,
+    ink:[FLAG,ICE,LEAF,GOLD,MAGIC,SLATE,BARK,RUNE][i],
+    costume:i%4,speed:1.55+i%3*.55
+  }));
+}
+function walk(a,distance){
+  a.step+=distance*5.7;
+  while(distance>0){
+    const [x,z]=a.path[a.to],dx=x-a.x,dz=z-a.z,len=hypot(dx,dz);
+    if(len>distance){a.x+=dx*distance/len;a.z+=dz*distance/len;return}
+    a.x=x;a.z=z;distance-=len;
+    if(a.to===0||a.to===a.path.length-1)a.dir*=-1;
+    a.to+=a.dir;
+  }
+}
+function townsfolk(pen,a){
+  const [u,v,d]=worldPoint(a.x,deck+.1,a.z);
+  const stride=sin(a.step),bob=.55*abs(stride);
+  const hats=[' /^\\ ',' _^_ ',' ___ ',' /#\\ '];
+  const coats=['/#%\\','/||\\','/==\\','/@@\\'];
+  const k=1.42;
+  function row(chars,j,ink,shift=0){
+    for(let i=0;i<chars.length;i++){
+      if(chars[i]===' ')continue;
+      const x=u+(i-(chars.length-1)/2+shift)*k,y=v-j*k-bob;
+      if(pen.visible(x,y,d+(v-y)/(2*V)+.55))pen.glyph(chars[i],x,y,ink,15,k);
+    }
+  }
+  if(pen.visible(u,v-4,d+1.6))pen.glow(u,v-4,2.4,.95,INK);
+  row(hats[a.costume],6,a.ink);
+  row('(o)',5,GOLD);
+  row(coats[a.costume],4,a.ink);
+  row('|#|',3,a.ink);
+  row(a.costume===1?'====':'/X\\',2,a.ink);
+  row(stride>0?'/ |':'| \\',1,ICE,stride*.25);
+  row('_',0,BARK,stride*1.35);
+  row('_',0,BARK,-stride*1.35);
+}
+function population(map){
+  const residents=walkers();
+  residents.forEach((a,i)=>walk(a,[12,6,9,17,5,21,6,13][i]));
+  const hero={id:'traveller',x:-2.7,z:homeZ};
+  const rabbits=[[-8,34],[8,33],[14,38]].map(([x,z],i)=>({
+    id:'hare-'+i,x,z,dir:1,wait:i*.76,leap:0,speed:0,rng:map.seed+577*i,
+    shelter:map.refuges[i],lift:0,dx:1,dz:0
+  }));
+  return {hero,rabbits,residents,lantern:0};
+}
+// One prevailing wind. Integrate its velocity so the direction of travel
+// stays constant even after hours of running the simulation.
+function gust(t){return .67+.22*sin(t*.73)+.11*sin(t*1.17)}
+function windPhase(t){return .67*t-.22/.73*cos(.73*t)-.11/1.17*cos(1.17*t)}
+function advance(map,actors,pointer,dt,weather=0,t=0){
+  for(const a of actors.residents)walk(a,dt*a.speed*(weather===1?1.5:1));
+  const h=actors.hero,ease=1-exp(-dt*6);
+  const [hx,hy]=worldPoint(h.x,deck+.2,h.z);
+  const near=pointer?clamp(1-hypot((hx+7*detail-pointer.u)*cell,hy-10*detail-pointer.v)/(22*detail)):0;
+  actors.lantern+=ease*(near-actors.lantern);
+  for(const a of actors.rabbits){
+    const random=()=>((a.rng=(Math.imul(a.rng,1664525)+1013904223)>>>0)/4294967296);
+    a.lift+=((weather===3?2.3+sin(t*2+a.x*.3):0)-a.lift)*min(1,dt*4);
+    const [mx,mz]=pointer?onPlane(pointer.u,pointer.v+2*detail,deck+.2+a.lift):[0,0];
+    const dist=pointer?hypot(a.x-mx,a.z-mz):Infinity;
+    const flee=dist<6;
+    a.wait-=dt;
+    if(weather===1||flee){
+      let vx,vz;
+      if(flee){
+        vx=a.x-mx;vz=a.z-mz;
+        if(dist<.2)vx=a.dir;
+      }else{
+        vx=a.shelter[0]-a.x;vz=a.shelter[1]-a.z;
+      }
+      const mag=hypot(vx,vz);
+      a.dx=vx/(mag||1);a.dz=vz/(mag||1);a.speed=mag<.18?0:flee?8:4;a.wait=.12;
+    }else if(a.wait<=0){
+      const angle=random()*TAU;
+      a.dx=cos(angle);a.dz=sin(angle);a.speed=3+random()*2;
+      a.wait=.6+random()*1.05;
+    }
+    const step=a.speed*dt*(weather===2?.52:weather===3?.34:1);
+    const nx=a.x+step*a.dx,nz=a.z+step*a.dz;
+    const valid=(x,z)=>abs(x)<17&&z>29&&z<42&&ground(map,x,z)===MEADOW;
+    if(valid(nx,nz)){a.x=nx;a.z=nz}
+    else if(valid(nx,a.z))a.x=nx;
+    else if(valid(a.x,nz))a.z=nz;
+    else a.wait=0;
+    a.dir=a.dx-a.dz>=0?1:-1;
+    a.leap+=step*1.56;
+    if(a.wait<=.1||!a.speed){
+      if(a.speed)a.wait=(weather===2?2:1)*(.5+random()*2);
+      a.speed=0;a.leap=0;
+    }
+  }
+}
+const cloak=[
+ '       _^_      ',
+ '      /###\\     ',
+ '     /#@@@#\\    ',
+ '     |%@@@%|    ',
+ '     /%%%%%\\    ',
+ '    /@#M|M##\\   ',
+ '   /@@#X|@M#|   ',
+ '   |@#/M|#X#|   ',
+ '  /@@//M|#M#\\   ',
+ '  |@X///|#@M|   ',
+ ' /@@/#/M|/#%\\   ',
+ '/#//#/M/|#@M|   ',
+ '~==##/M/|#%#\\   ',
+ '   ^^==/^=^^    ',
+ '      |   |     ',
+ '     /_   L_    '
+];
+
+function inhabitants(pen,actors,t,weather){
+  const {glyph,glow,visible}=pen;
+  for(const citizen of actors.residents)townsfolk(pen,citizen);
+  const {hero:h,rabbits}=actors;
+  for(const a of [...rabbits,h].sort((a,b)=>a.x+a.z-b.x-b.z)){
+    const [x,y,d]=worldPoint(a.x,deck+.2,a.z);
+    const wind=weather===2?gust(t):.12;
+    function mark(ch,u,v,ink,value,k){
+      if(visible(u,v,d+(y-v)/(2*V)+1.4))glyph(ch,u,v,ink,value,k);
+    }
+    if(a===h){
+      const size=.79*detail;
+
+      const fabric=FLAG;
+      glow(x,y-5*detail,6.6,.88,INK);
+      for(let j=0;j<cloak.length;j++){
+        for(let i=0;i<cloak[j].length;i++){
+          const ch=cloak[j][i];if(ch===' ')continue;
+          const leg=j>=14;
+          const v=leg?12:clamp(9+i*.62+sin(i*2.7+j*.6)*2,6,15);
+          mark(ch,x+(i-8)*size,y+(j-15)*size,leg?ICE:fabric,v,size);
+        }
+      }
+      for(let i=0;i<20+wind*13;i++){
+        const dy=sin(i*.28-(weather===2?windPhase(t)*4.7:t*2.7))*i*.058+i*(weather===1?.19:.08-wind*.14);
+        mark('~%#M='[i%5],x-(4+i)*size,y+(dy-11)*size,fabric,15-i*.17,size);
+      }
+      for(let i=0;i<13;i++)mark('|',x+(8+.09*i)*size,y-i*size,SOIL,14,size);
+      glow(x+9*size,y-13*size,3.8+actors.lantern*6,.85,GOLD);
+      mark('*',x+9*size,y-13*size,GOLD,15,size*1.35);
+    }else{
+      const k=1.3*detail,jump=abs(sin(a.leap)),u=y-1.6*detail*jump-a.lift*V*2;
+      glow(x,y-detail,3.6,.96,INK);
+      const sprite=jump>.44?['    // ','   (o> ','o(@@/  ',' /  \\  ']:['   \\| ','   (o>','o(@@/ ',' /_L  '];
+      sprite.forEach((s,j)=>[...s].forEach((ch,i)=>{
+        if(ch===' ')return;
+        if(a.dir<0)ch=({'/':'\\','\\':'/','>':'<','(':')',L:'J'})[ch]||ch;
+        mark(ch,x+(i-3)*k*a.dir,u+(j-sprite.length+1)*k,
+          ch==='o'&&i>1?GOLD:ICE,j===3?11:15,k);
+      }));
+    }
+  }
+}
+</script>
+<script id="renderer-module">
+"use strict";
+// Palette order follows the surface ids in landscape.js.
+const swatches=[
+ ['cbd9ef','72a6df','e7f6ff','ffcc73','67c7a6','4b98e3','ff5747','a99281','78efff','97dfff','769dd1','d89768','02050d','9fe5cf'],
+
+];
+const rgb=swatches.map(s=>s.map(c=>c.match(/../g).map(k=>parseInt(k,16))));
+const tables=rgb.map(s=>s.flatMap(c=>Array.from({length:16},(_,i)=>
+  'rgb('+c.map(v=>min(255,round(3+v*(i/15)**1.11))).join(',')+')')));
+const backdrop='#040812';
+function cameraFor(g){
+  const {width:w,height:h}=g.canvas;
+  const sy=max(w/((W-2)*cell),h/H)*zoom,sx=sy*cell;
+  const cx=clamp(C+panX,w/(2*sx),W-w/(2*sx));
+  const cy=clamp(H/2+panY,h/(2*sy),H-h/(2*sy));
+  return {w,h,sx,sy,ox:w/2-cx*sx,oy:h/2-cy*sy};
+}
+const lightMaps=new Map();
+function canvasFor(w,h){
+  if(typeof document==='undefined')return new OffscreenCanvas(w,h);
+  const c=document.createElement('canvas');c.width=w;c.height=h;return c;
+}
+function halo(ink){
+  const id=ink;
+  if(!lightMaps.has(id)){
+    const c=canvasFor(96,96);
+    const g=c.getContext('2d'),a=g.createRadialGradient(48,48,0,48,48,48);
+    const color=rgb[0][ink].join(',');
+    for(const [k,v] of [[0,1],[.4,ink===INK?.9:.34],[1,0]])a.addColorStop(k,'rgba('+color+','+v+')');
+    g.fillStyle=a;g.fillRect(0,0,96,96);lightMaps.set(id,c);
+  }
+  return lightMaps.get(id);
+}
+function brush(g,cam,s){
+  const {w,h,sx,sy,ox,oy}=cam,pal=tables[0];
+  const [left,top,right,bottom]=cam.clip||[0,0,w,h];
+  let size=0;
+  g.textAlign='center';g.textBaseline='middle';
+  function glyph(ch,x,y,ink,v,k=1){
+    const u=ox+sx*(x+.5),b=oy+sy*(y+.5);
+    if(u<left-sy||b<top-sy||u>right+sy||b>bottom+sy)return;
+    if(k!==size){
+      size=k;g.font=(sy*1.14*k).toFixed(2)+'px "DejaVu Sans Mono",Consolas,monospace';
+    }
+    g.fillStyle=pal[ink*16+clamp(round(v),1,15)];
+    g.fillText(ch,u,b);
+  }
+  function glow(x,y,r,alpha,ink){
+    const u=ox+sx*(x+.5),b=oy+sy*(y+.5),R=r*sy*detail;
+    if(u<left-R||u>right+R||b<top-R||b>bottom+R)return;
+    g.globalAlpha=clamp(alpha);g.drawImage(halo(ink),u-R,b-R,2*R,2*R);g.globalAlpha=1;
+  }
+  function visible(x,y,d){
+    return x>=0&&y>=0&&x<W&&y<H&&s.depth[round(y)*W+round(x)]<=d+.01;
+  }
+  function cloth(ch,x,y,v){
+    g.fillStyle=backdrop;
+    g.fillRect(ox+x*sx,oy+y*sy,sx+.3,sy+.3);
+    glyph(ch,x,y,FLAG,v);
+  }
+  return {glyph,glow,visible,cloth};
+}
+// A single projection at fixed resolution for all zoom levels. Never
+// switch the grid on drag or rebuild thousands of glyphs on pointerup.
+const layers=new WeakMap();
+const rasterHeight=10;
+function bake(s){
+  const sy=rasterHeight,sx=sy*cell,w=Math.ceil(W*sx),h=H*sy;
+  const c=canvasFor(w,h);
+  const g=c.getContext('2d',{alpha:false}),pal=tables[0];
+  g.fillStyle=backdrop;g.fillRect(0,0,w,h);
+  const {glow}=brush(g,{w,h,sx,sy,ox:0,oy:0},s);
+  glow(C,124,75,.14,ROOF);
+  glow(C-132,192,42,.13,FOAM);
+  glow(C+48,150,46,.1,GOLD);
+  g.font='bold 11.5px "DejaVu Sans Mono",Consolas,monospace';
+  for(let i=0;i<s.cells.length;i++){
+    const p=s.cells[i];
+    if(!p||(p&255)===32||s.houses.owner[i])continue;
+    const x=i%W,y=floor(i/W);
+    g.fillStyle=pal[p>>>8];
+    g.fillText(String.fromCharCode(p&255),(x+.5)*sx,(y+.5)*sy);
+    if(p>>12===GOLD&&(p&255)===35&&y%4===0&&x%3===0)glow(x,y,1.9,.38,GOLD);
+  }
+  // Filter the same pixels once for distant views. All levels contain
+  // exactly the same glyphs. No full-size resampling on each pan.
+  const pyramid=[c];
+  for(let level=1;level<=2;level++){
+    const image=canvasFor(Math.ceil(W*sx/2**level),h/2**level);
+    const target=image.getContext('2d',{alpha:false});
+    target.drawImage(pyramid[level-1],0,0,pyramid[level-1].width/2,image.height);
+    pyramid.push(image);
+  }
+  return pyramid;
+}
+function terrain(g,cam,s){
+  if(!layers.has(s))layers.set(s,bake(s));
+  const {w,h,sy,ox,oy}=cam;
+  const level=sy<=3.35?2:sy<=6.7?1:0;
+  const k=rasterHeight/(sy*2**level);
+  g.drawImage(layers.get(s)[level],-ox*k,-oy*k,w*k,h*k,0,0,w,h);
+}
+function banners(pen,s,t,weather){
+  const {visible,cloth}=pen;
+  const force=weather===2?gust(t):0;
+  for(const p of s.flags){
+    const n=round((11+force*5)*detail);
+    for(let i=1;i<=n;i++){
+      const a=(i-1)/n;
+      const dy=a*(1.15*sin(i*.57/detail-(weather===2?windPhase(t)*5.2:t*2.9))+(weather===1?3:1.1)-2.4*force);
+      // Top edge stays attached even in a gale. Test the displaced letter,
+      // not its original row, against the same depth field as the masonry.
+      for(let j=0;j<4*detail;j++){
+        if(i>n-3&&(j===1||j===2))continue;
+        const u=p.u-i,v=p.v+dy+j;
+        if(visible(u,v,p.d-j/(2*V)+.45))
+          cloth(('%#M=')[(i+j)&3],u,v,15-j*.42/detail);
+      }
+    }
+  }
+}
+function climate(pen,s,t,weather){
+  const {glyph,glow,visible}=pen,gale=weather===2,up=weather===3;
+  const travel=windPhase(t),force=gale?gust(t):0;
+  const rng=randomStream(s.seed+421);
+  // A crest arrives from the right, and passes canopy, stems and smoke together.
+  function bend(u,v){return gale?force*(.76+.24*sin(u*.052+v*.019+travel*2.7)):0}
+  for(const p of s.stems){
+    const shift=bend(p.u,p.v),x=p.u+.36*sin(t*1.7+p.u*.1)-shift*3;
+    if(visible(x,p.v,p.d+1.4)){
+      glyph(p.flower?'*':shift>.35?'\\':'/',x,p.v-.7+.55*shift,p.flower?ICE:p.grain?GOLD:LEAF,p.flower?15:p.l+3);
+      if(up&&p.flower)glyph('+',x,p.v-2-sin(t*3+p.u),MAGIC,15);
+    }
+  }
+  for(const [x,y,d,rows,ink] of s.crowns){
+    const lean=bend(x,y)*min(rows*.21,3.8)+.22*sin(t+x);
+    for(let i=0;i<3;i++){
+      const u=x-lean*(1-i/3);
+      if(visible(u,y+i,d-i/2.4+.2))glyph(lean>1?'\\':'|',u,y+i,ink,ink===LEAF?11:7);
+    }
+  }
+  for(const [x,y,d] of s.chimneys){
+    for(let j=0;j<10;j++){
+      const a=((up?-t:t)*.18+j/10+x)%1;
+      const k=(a+1)%1;
+      const u=x-k*detail*(3+15*bend(x,y))+sin(7*k-t+x)*k*2,v=y-k*detail*(9-force*6);
+      if(visible(u,v,d+k*3))glyph(k<.34?'~':':',u,v,up?MAGIC:STONE,(weather===1?6:11)*(1-k));
+    }
+  }
+  for(const [u,v,ink] of s.spray){
+    const a=(gale?travel*2.8:t*1.5)+v*.42+u*.14;
+    if(sin(a)>.12)glyph(gale?'=':'~',u-.65*cos(a),v,ink,8+6*sin(a));
+    if(gale&&sin(a)>.65&&s.wet[v*W+u-1])glyph('-',u-1,v,ICE,12);
+  }
+  if(weather===1){
+    // Randomise each impact, then trace its drop back from the landing site.
+    for(let j=0;j<930;j++){
+      const clock=rng()+t*rng(.58,1.35),id=floor(clock),a=clock-id;
+      const rand=randomStream((s.seed^Math.imul(id,1387919)^Math.imul(j,908521))>>>0);
+      const x=floor(rand(0,W)),y=floor(rand(0,H+32)),run=rand(45,99);
+      const shower=.68+.19*sin(x*.047+t*.88)+.12*sin(y*.13+t*.61);
+      if(rand()>shower)continue;
+      if(a<.68){
+        const h=run*(1-a/.68),u=x+h*rand(.12,.27);
+        const light=rand(7,15)*min(1,a*9);
+        glyph('/',u,y-h,FOAM,light,j%3?1:1.35);
+        if(j%5===0)glyph('/',u+.26,y-h-1,FOAM,light*.55);
+      }else if(s.wet[x+y*W]){
+        const k=(a-.68)/.32;
+        for(const sign of [-1,1]){
+          const u=round(x+sign*(1+3*k));
+          if(u>=0&&u<W&&s.wet[y*W+u])glyph(sign<0?'(':')',u,y,ICE,15-13*k);
+        }
+      }
+    }
+  }else if(gale){
+    for(let j=0;j<18;j++){
+      const u=((rng()-travel*rng(.045,.075))%1+1)%1*W,v=rng(0,H)+sin(t*1.2+j)*2;
+      glyph(j%3?'~':'*',u,v,j%2?LEAF:BARK,12);
+    }
+  }else if(up){
+    // Inverted currents draw glyphs out of actual lake cells.
+    for(const [x,y,depth] of s.wells){
+      for(let i=0;i<56;i++){
+        const a=i/56*TAU+t*.52,r=detail*(12+2*sin(t*1.7+x));
+        const u=round(x+r*cos(a)),v=round(y+r*.37*sin(a));
+        if(s.wet[u+W*v])glyph(i%2?'~':'=',u,v,FOAM,11+4*sin(3*a+t));
+      }
+      for(let j=0;j<73;j++){
+        const k=(t*.19+j/73)%1,a=k*9+j%2*Math.PI+t*.55;
+        const u=x+(10-7*sin(k*2.7))*cos(a),v=y-k*47*detail+3*sin(a);
+        if(!visible(u,v,depth+k*19+3))continue;
+        glyph(code[j%code.length],u,v,j%4?MAGIC:ICE,15*(1-k**3));
+        if(j%9===0)glow(u,v,3,.44*(1-k),MAGIC);
+      }
+    }
+    for(let i=0;i<140&&s.spray.length;i++){
+      const [x,y]=s.spray[floor(rng()*s.spray.length)];
+      const a=(rng()+t*.29)%1,u=x+4*sin(6*a+i),v=y-38*detail*a;
+      if(visible(u,v,s.depth[x+y*W]+16*a+1))glyph(i%2?'^':code[i%code.length],u,v,MAGIC,15-10*a);
+    }
+  }
+}
+// Reuse the cropped background while only the weather and actors move.
+let viewportCache;
+function paintBackground(g,cam,s,t){
+  const {w,h,sx,ox,oy}=cam;
+  const key=[w,h,sx,ox,oy].join('/');
+  const assets=Object.values(map.buildings).map(house=>house.asset);
+  const animated=assets.some(asset=>asset?.motion.playing);
+  const hit=viewportCache?.key===key&&viewportCache.scene===s&&
+    assets.every((asset,i)=>asset===viewportCache.assets[i]);
+  if(!hit){
+    const c=viewportCache?.image;
+    const image=c&&c.width===w&&c.height===h?c:canvasFor(w,h);
+    const target=image.getContext('2d',{alpha:false});
+    terrain(target,cam,s);
+    if(!animated)paintEdits(target,cam,s,t);
+    viewportCache={key,scene:s,image,assets};
+  }
+  g.drawImage(viewportCache.image,0,0);
+  if(animated)paintEdits(g,cam,s,t);
+}
+function paint(g,cam,s,t){
+  paintBackground(g,cam,s,t);
+  const pen=brush(g,cam,s),{glyph,glow}=pen;
+  for(const l of s.lights){
+    if(l.house){
+      const asset=map.buildings[l.house].asset;
+      const windows=asset?.partsState.House_01.windows;
+      if(windows&&(!asset.settings.density||!windows.brightness||!windows.density||windows.fragmentation===100))continue;
+    }
+    if(!pen.visible(l.u,l.v,l.d+1.2))continue;
+    const pulse=weather===3?.67+.32*cos(t*4):.88+.12*sin(t*2+l.u);
+    glow(l.u,l.v,l.size,l.strength*pulse,weather===3?MAGIC:l.ink);
+  }
+  for(const [x,y,a] of s.embers){
+    const u=x+2.6*sin(t*.73+a)-(weather===2?gust(t)*11:0),v=y+1.6*cos(t*.62+a);
+    const k=.5+.5*sin(t*1.37+a);
+    if(weather!==1){glow(u,v,3.3,k*.46,MAGIC);glyph('+',u,v,MAGIC,6+9*k,1.3)}
+  }
+  banners(pen,s,t,weather);
+  for(let i=0;i<7;i++){
+    const u=weather===2?W+17-(windPhase(t)*11+W*.27+s.seed%23)%(W+62):(t*4.4+W*.27+s.seed%23)%(W+62)-17;
+    const x=u+(weather===2?1:-1)*abs(i-3)*6,y=25*detail+(i-3)*2.1+sin(t*.72+i)*.76;
+    const wings=sin(t*4.7+i*.86)>.1?'\\/':'/\\';
+    glyph(wings[0],x,y,ICE,11);glyph(wings[1],x+1,y,ICE,11);
+  }
+  climate(pen,s,t,weather);
+  inhabitants(pen,actors,t,weather);
+}
+function renderWorld(g,t){
+  const cam=cameraFor(g);
+  paint(g,cam,scene,t);
+  return cam;
+}
+</script>
+<script id="transfer-module">
+"use strict";
+
+// v1 is an in-memory copy, independent of both the active tab and the map.
+function snapshotHouse(at){
+  if(settings.object!=='House_01')throw Error('Выберите модель дома');
+  const data=structuredClone({version:1,settings,partsState:{House_01:partsState.House_01},motion,at});
+  const parts=data.partsState.House_01;
+  for(const key of ['walls','foundation','roof','windows','frame','door','chimney']){
+    const material=parts[key];
+    if(!material||!(material.characterSet==='inherit'||Object.hasOwn(characterSets,material.characterSet)))
+      throw Error('Проверьте материал дома');
+    for(const [field,{max}] of Object.entries(materialFields)){
+      const v=material[field];
+      if(!Number.isFinite(v)||v<0||v>max)throw Error('Проверьте параметры материала');
+    }
+  }
+  if(!['screen','surface'].includes(settings.mode)||!Object.hasOwn(characterSets,settings.characterSet)
+    ||!(settings.resolution>=50&&settings.resolution<=180&&settings.density>=0&&settings.density<=100)
+    ||!Number.isInteger(settings.seed)||settings.seed<0||settings.seed>4294967295)
+    throw Error('Проверьте настройки модели');
+  return data;
+}
+
+// One material palette for the scene, preview and Studio GIF.
+const houseInks={windows:GOLD,roof:ROOF,door:BARK,frame:BARK,foundation:SLATE};
+function moonlight(part,color){
+  const level=parseInt(color.slice(1,3),16);
+  if(!level)return '#000000';
+  const ink=houseInks[part]??STONE;
+  const gain=part==='windows'?3.2:part==='roof'?1.65:part==='frame'||part==='door'?1.65:1.21;
+  return tables[0][ink*16+clamp(round(level*gain/17),1,15)];
+}
+const houseLayers=new WeakMap();
+let baseHouse;
+function stockHouse(){
+  // First render can happen after edits. Never read a live draft here.
+  return baseHouse??={settings:DEFAULTS,partsState:createMaterialState(objects),
+    motion:{playing:false,time:0,speed:1,mode:'off'},at:0};
+}
+const pixelsPerUnit=126,layerSize=768;
+function houseImage(asset,t){
+  const step=asset.motion.playing?floor((t-asset.at)*15):0;
+  let cache=houseLayers.get(asset);
+  if(cache?.step===step)return cache.image;
+  const image=cache?.image||canvasFor(layerSize,layerSize);
+  const ctx=image.getContext('2d'),model=scenes.House_01;
+  ctx.resetTransform();ctx.clearRect(0,0,layerSize,layerSize);
+  ctx.translate(layerSize/2,layerSize/2);
+  ctx.scale(pixelsPerUnit,pixelsPerUnit);
+  ctx.translate(-model.centerX,-model.centerY);
+  const scale=referenceHeight/(model.bounds.bottom-model.bounds.top)*asset.settings.resolution/100;
+  ctx.scale(1/scale,1/scale);
+  ctx.font=fontSize+'px '+getComputedStyle(canvas).fontFamily;
+  ctx.textAlign='center';ctx.textBaseline='alphabetic';
+  const playback={...asset.motion,time:asset.motion.time+step/15*asset.motion.speed};
+  objectPainter(ctx,{...asset,motion:playback},moonlight)(model,scale,measureGrid(ctx));
+  houseLayers.set(asset,{image,step});
+  return image;
+}
+function paintEdits(g,cam,s,t){
+  const {sx,sy,ox,oy,w,h}=cam,model=scenes.House_01;
+  for(const slot of s.houses.slots){
+    const asset=map.buildings[slot.id].asset||stockHouse();
+    if(!slot.runs.length||ox+slot.right*sx<0||oy+slot.bottom*sy<0||
+       ox+slot.left*sx>w||oy+slot.top*sy>h)continue;
+    const image=houseImage(asset,t);
+    const unit=slot.k*sx,size=layerSize*unit/pixelsPerUnit;
+    const x=ox+(slot.u+.5)*sx+model.centerX*unit-size/2;
+    const y=oy+(slot.v+.5)*sy+model.centerY*unit-size/2;
+    g.save();
+    g.beginPath();
+    for(const [a,b,n] of slot.runs)g.rect(ox+a*sx,oy+b*sy,n*sx,sy);
+    g.clip();
+    g.fillStyle=backdrop;g.fillRect(x,y,size,size);
+    if(size<layerSize/2)g.imageSmoothingQuality='medium';
+    g.drawImage(image,x,y,size,size);
+    g.restore();
+  }
+}
+</script>
 <script id="main-module">
 "use strict";
 
@@ -925,6 +1851,14 @@ const DEFAULTS = {
 };
 
 const settings = { ...DEFAULTS };
+let scenePalette = true;
+const paletteButton = document.getElementById("palette");
+paletteButton.onclick = () => {
+  scenePalette = !scenePalette;
+  paletteButton.textContent = scenePalette ? "Цвет сцены" : "Градации серого";
+  paletteButton.setAttribute("aria-pressed", String(scenePalette));
+  render();
+};
 const fontSize = 13;
 const referenceHeight = 500;
 const sceneFill = 0.84;
@@ -984,13 +1918,20 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
     const centerX = x + glyph.dx * columnStep;
     const centerY = y + glyph.dy * rowStep;
     context.fillStyle = tint ? tint(style.part, glyph.color) : glyph.color;
+    if (tint) {
+      // Fine strokes must survive downsampling, especially the linear set.
+      context.strokeStyle = context.fillStyle;
+      context.lineWidth = style.part === "windows" ? 1.65 : 0.85;
+    }
     if (glyph.rotation === 0 && glyph.scale === 1) {
+      if (tint) context.strokeText(glyph.text, centerX, centerY + baselineOffset);
       context.fillText(glyph.text, centerX, centerY + baselineOffset);
     } else {
       context.save();
       context.translate(centerX, centerY);
       context.rotate(glyph.rotation);
       context.scale(glyph.scale, glyph.scale);
+      if (tint) context.strokeText(glyph.text, 0, baselineOffset);
       context.fillText(glyph.text, 0, baselineOffset);
       context.restore();
     }
@@ -1120,7 +2061,8 @@ function drawScene(width, height) {
   context.textBaseline = "alphabetic";
 
   const metrics = measureGrid(context);
-  return objectPainter(context, { settings, partsState, motion })(scene, scale, metrics);
+  const tint = settings.object === "House_01" && scenePalette ? moonlight : null;
+  return objectPainter(context, { settings, partsState, motion }, tint)(scene, scale, metrics);
 }
 
 // Controls — управление
@@ -1265,6 +2207,7 @@ document.getElementById("reset-material").addEventListener("click", () => {
 });
 
 function syncControls() {
+  paletteButton.hidden = settings.object !== "House_01";
   document.getElementById("apply").disabled = settings.object !== "House_01";
   document.getElementById("cube-note").hidden = settings.object === "House_01";
   canvas.setAttribute("aria-label", `Isometric ASCII rendering of ${settings.object}`);
@@ -1373,71 +2316,9 @@ document.addEventListener("visibilitychange", () => setPlaying(motion.playing));
 <script id="gif-module">
 "use strict";
 
-// GIF89a with one exact grayscale palette for every frame.
-function gifWriter(size) {
-  const chunks = [];
-  const word = n => [n & 255, n >> 8];
-  const bytes = (...values) => chunks.push(Uint8Array.from(values));
-  const ascii = text => chunks.push(new TextEncoder().encode(text));
-  ascii("GIF89a");
-  bytes(...word(size), ...word(size), 247, 16, 0);
-  chunks.push(Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3)));
-  bytes(33, 255, 11);
-  ascii("NETSCAPE2.0");
-  bytes(3, 1, 0, 0, 0);
-
-  function frame(pixels, delay) {
-    bytes(33, 249, 4, 4, ...word(delay), 0, 0);
-    bytes(44, 0, 0, 0, 0, ...word(size), ...word(size), 0, 8);
-    // Reset the LZW dictionary before a tenth bit is needed.
-    const data = new Uint8Array(size * size * 2 + 16);
-    let used = 0, bits = 0, buffer = 0;
-    function write(code) {
-      buffer |= code << bits;
-      bits += 9;
-      while (bits >= 8) {
-        data[used++] = buffer & 255;
-        buffer >>>= 8;
-        bits -= 8;
-      }
-    }
-    const dict = new Map();
-    write(256);
-    let prefix = pixels[0];
-    for (let i = 4; i < pixels.length; i += 4) {
-      const value = pixels[i];
-      const key = prefix * 256 + value;
-      const found = dict.get(key);
-      if (found !== undefined) {
-        prefix = found;
-        continue;
-      }
-      write(prefix);
-      if (dict.size === 250) {
-        write(256);
-        dict.clear();
-      } else dict.set(key, 258 + dict.size);
-      prefix = value;
-    }
-    write(prefix);
-    write(257);
-    if (bits) data[used++] = buffer;
-    const blocks = new Uint8Array(used + Math.ceil(used / 255) + 1);
-    let offset = 0;
-    for (let i = 0; i < used; i += 255) {
-      const count = Math.min(255, used - i);
-      blocks[offset++] = count;
-      blocks.set(data.subarray(i, i + count), offset);
-      offset += count;
-    }
-    chunks.push(blocks);
-  }
-  return { frame, finish: () => new Blob([...chunks, Uint8Array.of(59)], {type:"image/gif"}) };
-}
-
 const exportButton = document.getElementById("export-gif");
 exportButton.onclick = async () => {
-  if (busy || generating) return;
+  if (busy) return;
   busy = true;
   const size = 640, fps = 15;
   const count = motion.mode === "off" ? 1 : 6 * fps;
@@ -1448,13 +2329,15 @@ exportButton.onclick = async () => {
   exportButton.disabled = true;
   main.inert = true;
   try {
-    const gif = gifWriter(size);
+    let gif, colors;
+    const colourHouse = scenePalette && settings.object === "House_01";
+    const gray = Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3));
     const target = document.createElement("canvas");
     target.width = target.height = size;
     const ctx = target.getContext("2d", {willReadFrequently:true});
     for (let i = 0; i < count; i++) {
       ctx.resetTransform();
-      ctx.fillStyle = "#101010";
+      ctx.fillStyle = colourHouse ? backdrop : "#101010";
       ctx.fillRect(0, 0, size, size);
       ctx.translate(size / 2, size / 2);
       ctx.scale(size / 600, size / 600);
@@ -1468,7 +2351,15 @@ exportButton.onclick = async () => {
         motion.time = time;
       }
       const delay = Math.round((i+1)*100/fps) - Math.round(i*100/fps);
-      gif.frame(ctx.getImageData(0,0,size,size).data, delay);
+      const pixels = ctx.getImageData(0,0,size,size).data;
+      if (!gif) {
+        colors = colourHouse ? indexColors([pixels]) : {
+          palette: gray,
+          convert: p => Uint8Array.from({length: size * size}, (_, j) => p[4 * j]),
+        };
+        gif = worldGifWriter(size, size, colors.palette);
+      }
+      gif.frame(colors.convert(pixels), delay);
       exportButton.textContent = 'GIF ' + Math.round(100*(i+1)/count) + '%';
       await new Promise(resolve => setTimeout(resolve, 0));
     }
@@ -1485,859 +2376,16 @@ exportButton.onclick = async () => {
   }
 };
 </script>
-<script id="landscape-module">
-"use strict";
-const detail=2,W=504*detail,H=156*detail,C=W/2,cell=.64,TAU=Math.PI*2;
-const {floor,round,abs,min,max,cos,sin,exp,pow,sqrt,hypot}=Math;
-const clamp=(a,b=0,c=1)=>max(b,min(c,a));
-const mix=(a,b,u)=>a+(b-a)*u;
-function randomStream(n){
-  return (a=0,b=1)=>{
-    n=(Math.imul(n,1664525)+1013904223)>>>0;
-    return mix(a,b,n/4294967296);
-  };
-}
-function layer(w,h){
-  const c=document.createElement('canvas');
-  c.width=w;c.height=h;
-  return c.getContext('2d',{willReadFrequently:true});
-}
-const districts=['CITADEL','TWIN SPIRES','VIADUCT','SKY REEF'];
-const code='10=~+%#[]/<>?{}*';
-const indexOfSeed=seed=>(seed+1)%4;
-const BLOCK=0,WATER=1,MEADOW=2,TRAIL=3,BRIDGE=4;
-const gateZ=6,homeZ=35,deck=2;
-const WEST_COTTAGE='cottage-west';
-// Same orthogonal basis as House_01. X and Z span the floor, Y is up.
-// One common scale and a correction for the non-square character cell.
-const U=3.25*detail,V=U*cell/sqrt(3),origin=85*detail;
-function worldPoint(x,y,z){
-  return [C+(x-z)*U,origin+(x+z-2*y)*V,x+y+z];
-}
-function onPlane(u,v,y){
-  const a=(u-C)/U,b=(v-origin)/V+2*y;
-  return [(a+b)/2,(b-a)/2];
-}
-function geography(seed){
-  const type=indexOfSeed(seed),rng=randomStream(seed*637);
-  const shore=26+round(rng(-2,2)),phase=rng(0,6);
-  const land=new Uint8Array(161*161);
-  const features=[],refuges=[];
-  function area(x,z){
-    if(abs(x)<16&&z>=-24&&z<gateZ)return BLOCK;
-    const bank=shore+round(sin(x*.35+phase)*1.45+sin(.112*x)*2);
-    if(z>=bank&&z<52+sin(.4*x)*3&&x>=-38&&x<28){
-      return abs(x-max(0,z-homeZ)*.65)<3?TRAIL:MEADOW;
-    }
-    if(abs(x)<=2&&z>=gateZ&&z<=bank)return BRIDGE;
-    return WATER;
-  }
-  for(let z=-80;z<=80;z++)for(let x=-80;x<=80;x++)land[(z+80)*161+x+80]=area(x,z);
-  function grove(x,z,h){
-    features.push({kind:'pine',x,z,h});
-    if(area(x,z)===MEADOW)land[(z+80)*161+x+80]=BLOCK;
-  }
-  for(let i=0;i<130;i++){
-    const x=round(rng(-37,27)),z=round(rng(22,51));
-    if(area(x,z)===MEADOW&&(abs(x)>17||z>43||z<28&&abs(x)>7))grove(x,z,rng(2,7));
-  }
-  for(const [x,z] of [[-13,33],[14,34],[10,41]]){
-    grove(x,z,5);refuges.push([x+(x<0?2:-2),z]);
-  }
-  const heights=new Uint8Array(161*161),woods=[];
-  // Banks enter the map from the north and west. Their intersection opens
-  // into a glacial basin. Keep the two inhabited islands on water.
-  for(let x=-80;x<=80;x++)for(let z=-80;z<=80;z++){
-    const west=-43-x+4*sin(z*.23+phase)+2*cos(z*.53)+.8*sin(z*1.41);
-    const north=-34-z+3.3*cos(x*.21+phase)+2*sin(x*.52)+sin(x*1.23);
-    const head=-36-(x+z)*.74+4*sin((x-z)*.26+phase)+2*cos(z*.54);
-    const east=x-44+4*sin(z*.32)+1.2*sin(z*1.61);
-    const edge=max(north,west,head,east);
-    if(edge<=0||x< -24&&x>=-39&&abs(z+5)<8)continue;
-    const h=clamp(1+floor(edge*.36+sin(x*.21+z*.25)+.6*cos(z*.44)),1,9);
-    heights[(z+80)*161+x+80]=h;
-    land[(z+80)*161+x+80]=BLOCK;
-    if(edge>2&&rng()<.135+.09*sin(x*.3+z*.12)){
-      const [u,v]=worldPoint(x,h,z);
-      if(u>0&&u<W&&v>0&&v<H+16)woods.push({x,z,base:h,h:rng(2,7)});
-    }
-  }
-  // Building placement has its own stream, independent of raster resolution.
-  const buildings={},placement=randomStream(seed*719);
-  function add(id,name,x,z,baseY=2.45){
-    buildings[id]={id,name,x,z,baseY,type:'House_01'};
-  }
-  add(WEST_COTTAGE,'Западный дом',-8.2,.3);
-  add('cottage-east','Восточный дом',8.2,.3);
-  if(type!==1){
-    add('north-west','Северо-западный дом',-9,-13);
-    add('north-east','Северо-восточный дом',9,-13);
-  }
-  const islands=[[-32,-5,'Маяк'],[30,-13,'Утёс'],[30,12,'Гавань']].map(([x,z,title],i)=>{
-    const base=type===3?placement(4,7):placement(1,2.4);
-    add('island-'+i+'-a',title+' · 01',x-2,z+1,base);
-    add('island-'+i+'-b',title+' · 02',x+3,z-3,base);
-    return {x,z,base};
-  });
-  return {seed,type,shore,phase,land,heights,woods,features,refuges,buildings,islands};
-}
-function ground(map,x,z){
-  x=round(x);z=round(z);
-  return abs(x)>80||abs(z)>80?BLOCK:map.land[(z+80)*161+x+80];
-}
-// A projected cell keeps the nearest surface along the camera ray.
-// Packed style = 8-bit glyph plus a 4-bit intensity and a palette index.
-const style=(ch,v,ink)=>ch.charCodeAt(0)|(clamp(round(v),1,15)<<8)|(ink<<12);
-const STONE=0,ROOF=1,ICE=2,GOLD=3,LEAF=4,LAKE=5,FLAG=6,SOIL=7,
-      MAGIC=8,FOAM=9,SLATE=10,BARK=11,INK=12,RUNE=13;
-function world(map){
-  const {seed,type}=map,r=randomStream(seed),pick=s=>s[floor(r()*s.length)];
-  const cells=new Uint16Array(W*H),depth=new Float32Array(W*H).fill(-999);
-  const wet=new Uint8Array(W*H),mirror=new Uint16Array(W*H);
-  const crowns=[],chimneys=[],flags=[],lights=[],stems=[],spray=[],embers=[],spires=[];
-
-  const put=(u,v,d,ch,l,m)=>{
-    u=round(u);v=round(v);
-    if(u<0||u>=W||v<0||v>=H)return;
-    const i=u+v*W;
-    if(d<depth[i]-.0001)return;
-    depth[i]=d;cells[i]=ch===' '?0:style(ch,l,m);wet[i]=0;
-  };
-  function light(x,y,z,size,strength,ink=GOLD){
-    const [u,v,d]=worldPoint(x,y,z);lights.push({u,v,d,size,strength,ink});
-  }
-  // Rasterise planar faces in local face coordinates; interpolate true depth
-  // before choosing a glyph. Reproject submerged mirror geometry into the lake.
-  function face(A,B,D,material,triangle=false,reflect=true){
-    for(let pass=0;pass<=(reflect?1:0);pass++){
-      const vertex=p=>worldPoint(p[0],pass?-p[1]:p[1],p[2]);
-      const [x,y,d]=vertex(A),b=vertex(B),c=vertex(D);
-      const bx=b[0]-x,by=b[1]-y,cx=c[0]-x,cy=c[1]-y;
-      const det=bx*cy-cx*by;
-      if(abs(det)<1e-5)continue;
-      const x0=max(0,Math.ceil(x+min(0,bx)+min(0,cx))),x1=min(W-1,floor(x+max(0,bx)+max(0,cx)));
-      const y0=max(0,Math.ceil(y+min(0,by)+min(0,cy))),y1=min(H-1,floor(y+max(0,by)+max(0,cy)));
-      for(let v=y0;v<=y1;v++)for(let u=x0;u<=x1;u++){
-        const a=((u-x)*cy-(v-y)*cx)/det,k=((v-y)*bx-(u-x)*by)/det;
-        if(a<0||k<0||a>1||k>1||(triangle&&a+k>1))continue;
-        const i=v*W+u;
-        const z=d+(b[2]-d)*a+(c[2]-d)*k;
-        if(pass){
-          if(wet[i]&&z>mirrorDepth[i]){
-            mirrorDepth[i]=z;mirror[i]=material(a,k,u,v);
-          }
-        }else if(z>=depth[i]-.0001){
-          depth[i]=z;cells[i]=material(a,k,u,v);wet[i]=0;
-        }
-      }
-    }
-  }
-  const mirrorDepth=new Float32Array(W*H).fill(-999);
-  // A continuous height field around the reservoir. A camera ray runs
-  // parallel to (1,1,1), so a unit of height adds one to both ground axes.
-  const heightAt=(x,z)=>abs(x)>80||abs(z)>80?0:map.heights[(round(z)+80)*161+round(x)+80];
-  const distant=randomStream(seed*127);
-  for(let v=0;v<H;v++)for(let u=0;u<W;u++){
-    const i=u+v*W,[x,z]=onPlane(u,v,0);
-    wet[i]=1;depth[i]=x+z;
-    const pool=exp(-((x+22)**2+(z-1)**2)/150)+exp(-((x-21)**2+(z-18)**2)/180);
-    const ripple=sin(x*.46+z*.41+sin(z*.42))+sin(x*.33-z*.19);
-    cells[i]=style(pick('_~-=..-'),r(3,8)+pool*4+ripple,pool>.48&&r()<pool*.32?FOAM:LAKE);
-    for(let y=10;y>0;y-=.5){
-      const gx=x+y,gz=z+y,level=heightAt(gx,gz);
-      if(level<y)continue;
-      const top=level===y;
-      const drop=level-min(heightAt(gx+.8,gz),heightAt(gx,gz+.8));
-      const rim=drop>1;
-      const sun=sin(gx*.54+gz*.21)*1.6+cos(gz*.36);
-      let value=(top?(rim?11:6.4):5.6)+sun+distant(-1.6,1.6);
-      const rock=top?rim?pick('X^#=+'):pick('..;/v:+='):pick('!/|l:;i\\');
-      put(u,v,gx+gz+y,rock,value,top?(rim?STONE:LEAF):SLATE);
-      break;
-    }
-    const [gx,gz]=onPlane(u,v,deck);
-    const tile=ground(map,gx,gz);
-    if(heightAt(gx,gz)||gz<18||tile===WATER||tile===BRIDGE)continue;
-    const glint=ground(map,gx,gz-1)===WATER;
-    const m=tile===TRAIL?SOIL:LEAF;
-    const l=glint?14:r(5,12)+sin(gx*.4+gz*.25)*2;
-    const ch=glint?'=':m===SOIL?pick('+:=-_.'):pick('/\\i|v;.w');
-    put(u,v,gx+gz+deck,ch,l,m);
-    if(m===LEAF&&r()<.064/(detail*detail))stems.push({u,v,d:gx+gz+deck,l,flower:r()<.22});
-  }
-  // Wet edges are derived from the same world elevations as the cliffs.
-  for(let v=0;v<H;v++)for(let u=0;u<W;u++){
-    const i=v*W+u;
-    if(!wet[i])continue;
-    if(!wet[i-W]&&v>0||!wet[i+W]&&v<H-1||!wet[i-1]&&u>0||!wet[i+1]&&u<W-1){
-      cells[i]=style(pick('=~:.+'),r(9,14),FOAM);
-    }
-  }
-  function block(x,z,base,w,b,h,kind){
-    const l=x-w/2,q=x+w/2,j=z-b/2,f=z+b/2,top=base+h;
-    for(let side=0;side<2;side++){
-      const length=side?b:w;
-      const masonry=(a,k,u,v)=>{
-        const col=floor(a*length*3.2),row=floor((1-k)*h*2.35);
-        const tone=(side?6.6:12.3)+r(-1.6,1.6)-1.5*(1-k);
-        if(kind==='rock')return style(pick('|!:/\\#.%'),tone*.73+sin(col*.37)*2,SOIL);
-        if(kind==='wood')return style(row%3===0?'=':pick('|#:'),tone,SOIL);
-        if(kind==='gate'&&!side&&abs(a-.5)<.225&&k<.83-abs(a-.5)*1.3)
-          return style(pick('MH%@'),15,GOLD);
-        if(a<.055||a>.945)return style('|',side?9:15,STONE);
-        if(row%8===0||row===1)return style(row?'=':'_',tone+3,STONE);
-        if(kind!=='rampart'&&col%6<2&&row%8>1&&row%8<7){
-          const bright=(floor(col/6)+floor(row/8)*3+round(x+z))%5!==0;
-          return style(row%8===2?'^':row%8===6?'U':'#',bright?15:3,bright?GOLD:STONE);
-        }
-        return style(row%2?pick(':+%#'):pick('_=-:'),tone,STONE);
-      };
-      face(side?[q,base,f]:[l,base,f],side?[q,base,j]:[q,base,f],side?[q,top,f]:[l,top,f],masonry);
-    }
-    face([l,top,j],[q,top,j],[l,top,f],(a,k)=>style(pick(kind==='wood'?'_-|=':'%#+:-'),r(10,15),kind==='wood'?SOIL:STONE),false,false);
-  }
-  function roof(x,z,y,w,b,h,gable){
-    const l=x-w/2,q=x+w/2,j=z-b/2,f=z+b/2;
-    const tile=side=>(a,k,u,v)=>style(k<.07?'=':a<.05||a+k>.96?(side?'\\':'/'):pick(side?'/\\:x':'+xX/#'),(side?6:13.6)+r(-2,2)+((floor(k*h*2)%4===0)?2:0),ROOF);
-    if(gable){
-      face([l,y,f],[q,y,f],[x,y+h,f],(a,k)=>style(a<.1||a+k>.9?'#':pick('+=|%'),12,BARK),true);
-      face([q,y,f],[q,y,j],[x,y+h,f],(a,k)=>style(k<.04||k>.95?'=':pick('/#xX:'),r(7,13),ROOF));
-    }else{
-      face([l,y,f],[q,y,f],[x,y+h,z],tile(false),true);
-      face([q,y,f],[q,y,j],[x,y+h,z],tile(true),true);
-    }
-  }
-  function pine(x,z,base,h,far=false){
-    const [u,v,d]=worldPoint(x,base,z);
-    const rows=round(h*2.4*detail);
-    const sway=!far||rows>11*detail;
-    if(sway)crowns.push([round(u),round(v-rows),d+rows/(2.4*detail)+.25,rows,far?SLATE:LEAF]);
-    for(let i=sway?3:0;i<rows;i++){
-      const w=floor(i*.39*(.59+.42*((i%5)/4)));
-      for(let j=-w;j<=w;j++){
-        const rim=abs(j)===w;
-        put(u+j,v-rows+i,d+(rows-i)/(2.4*detail)+.25,j===0?'|':rim?(j<0?'/':'\\'):pick('v/:i\\'),rim&&j<0?(far?11:13):r(3,7),far?SLATE:LEAF);
-      }
-    }
-    put(u,v,d+.1,'|',9,BARK);
-  }
-  function tower(x,z,base,w,h,top,flag=false){
-    block(x,z,base,w,w,h,'tower');
-    block(x,z,base+h-.65,w+.64,w+.64,.7,'rampart');
-    roof(x,z,base+h+.05,w+1,w+1,top,false);
-    const peak=base+h+top+.05;
-    if(flag){
-      const [u,v,d]=worldPoint(x,peak,z);
-      const n=min(8*detail,max(4*detail,round(v)-4*detail));
-      for(let k=0;k<=n;k++)put(u,v-k,d+k/(2*V)+.25,'|',15,ICE);
-      flags.push({u:round(u),v:round(v)-n,d:d+n/(2*V)+.25});
-    }
-    light(x,base+h*.7,z+w/2,5,.25);
-  }
-  for(const p of map.woods)pine(p.x,p.z,p.base,p.h,true);
-  // Outer settlements, stepped masonry and a traversable raised causeway.
-  for(const {x,z,base} of map.islands){
-    block(x,z,-.2,13,12,base+.2,'rock');
-    if(type===3)spires.push(worldPoint(x,base,z));
-
-    // Keep trees behind the houses and away from their foundations.
-    for(let i=0;i<5;i++){
-      const tx=x+r(-6,-4.75),tz=z+r(-5,4);
-      pine(tx,tz,base,r(3,8));
-    }
-    if(type===2&&x>0)tower(x+4,z+3,base,3.8,6,5,true);
-  }
-  for(const p of map.features)pine(p.x,p.z,deck,p.h);
-  if(type===2){
-    for(let i=-42;i<=42;i+=7){
-      block(i,-17,0,2,3,7,'rampart');
-      block(i,-17,7,7,3,1.4,'rampart');
-      if(i===21||i===35)tower(i,-17,8.4,3.4,3.1,3.6);
-    }
-  }
-  // Two cascades descend from the rim to the lake, following the bank.
-  const falls=[];
-  for(const x of [-23,21]){
-    let z=-22;
-    while(z> -58&&heightAt(x,z)<2)z--;
-    const h=heightAt(x,z);
-    if(h>=2){
-      const [u,v,d]=worldPoint(x,h,z);
-      falls.push([u,v,d,h]);
-      for(let j=0;j<h*2.4*detail+2;j++)for(let i=-3*detail;i<=3*detail;i++)
-        put(u+i,v+j,d-j/(2.4*detail)+.6,pick('!|l:.'),r(7,13),FOAM);
-    }
-  }
-  block(0,-9,0,31,30,2,'rock');
-  block(0,-9,2,30,29,.45,'rampart');
-  for(const s of [-1,1]){
-    block(s*14,-9,2.45,1.3,28,2.8,'rampart');
-    block(s*9,4.7,2.45,11,1.35,2.8,'rampart');
-    for(let j=0;j<5;j++)block(s*(5+2*j),4.7,5.25,1,1.35,.8,'rampart');
-    for(let j=0;j<12;j++)block(s*14,3-j*2.15,5.25,1.3,1,.75,'rampart');
-    tower(s*13.4,4,2.45,4.2,r(5.2,7.3),4.6,true);
-    tower(s*13,-20,2.45,4.5,6.8,5.2);
-  }
-    if(type===0){
-      block(0,-9,2.45,14,13,6,'tower');
-      tower(0,-12,8.45,7.2,7.3,6.7,true);
-      for(const s of [-1,1])tower(s*6.7,-6,2.45,5.3,r(9,12),6);
-      tower(0,-3.3,2.45,6.1,7.4,5.6);
-    }else if(type===1){
-      for(const s of [-1,1])tower(s*8,-11,2.45,7.5,10.6,5.6,true);
-      block(0,-11,10,10,3,2.7,'tower');
-      block(0,-3,2.45,7,5,4,'gate');
-    }else if(type===2){
-      tower(-6,-9,2.45,8.4,10,6.5,true);
-      for(let j=0;j<3;j++)tower(5,-4-j*6,2.45,4.5,6+j*2.5,4);
-    }else{
-      for(const s of [-1,1]){
-        block(s*7,-10,7,8,8,1.8,'rock');
-        spires.push(worldPoint(s*7,7,-10));
-        tower(s*7,-10,8.8,5,6,6,true);
-      }
-      tower(0,-3,2.45,5,4.7,4.3);
-    }
-  block(0,4.2,2,7.5,3.6,5.7,'gate');
-  roof(0,4.2,7.7,8.3,4.4,3.6,true);
-  light(0,4.1,6.2,7,.82);
-  block(0,17,1.27,5,22,.73,'wood');
-  for(let z=7;z<=27;z+=4)for(const s of [-1,1]){
-    const x=s*2.35;
-    block(x,z,0,.52,.52,3.45,'wood');
-    light(x,3.6,z,3.4,.63);
-    put(...worldPoint(x,3.6,z),'*',15,GOLD);
-  }
-  const houses=placeHouses(map,{cells,depth,wet,chimneys,lights});
-  // Fragment the inverted surface normals into horizontal glints.
-  for(let i=0;i<wet.length;i++){
-    if(!wet[i])continue;
-    const u=i%W,v=floor(i/W);
-    const ref=mirror[i+round(1.7*sin(v*1.72)+r(-1,1))];
-    if(ref){
-      const ink=ref>>12;
-      cells[i]=style(pick('_~-=+'),((ref>>8)&15)*.85+r(-2,2),ink===GOLD?GOLD:LAKE);
-    }
-    if(r()<.027/(detail*detail))spray.push([u,v,ref>>12===GOLD?GOLD:FOAM]);
-  }
-  for(let i=0;i<53;i++)embers.push([r(32*detail,W-32*detail),r(40*detail,134*detail),r(0,TAU)]);
-  const wells=[];
-  for(const [x,y] of [[109,78],[340,120],[447,102]]){
-    let best=Infinity,point;
-    for(const [u,v] of spray){
-      const dist=hypot((u-x*detail)*cell,v-y*detail);
-      if(dist<best){point=[u,v,depth[u+W*v]];best=dist}
-    }
-    if(point)wells.push(point);
-  }
-  return {seed,type,houses,cells,wet,depth,wells,falls,crowns,chimneys,flags,lights,stems,spray,embers,spires};
-}
-</script>
-<script id="houses-module">
-"use strict";
-
-// Studio and the map share one orthographic model. Keep the visible owner
-// even for empty glyphs, so effects never expose an occluded surface.
-const houseScale=1.44;
-function placeHouses(map,{cells,depth,wet,chimneys,lights}){
-  const model=prepareObject(objects.find(o=>o.id==='House_01'));
-  const {left,right,top,bottom}=model.bounds;
-  const k=houseScale*U*Math.SQRT2;
-  const owner=new Uint8Array(W*H),slots=[];
-  const palette={roof:ROOF,walls:STONE,frame:BARK,windows:GOLD,door:BARK,foundation:SLATE,chimney:STONE};
-  const chars={roof:'x/#+=',walls:':++#%',frame:'|##',windows:'##',door:'||',foundation:'%%#',chimney:'%#'};
-  for(const {id,x,z,baseY} of Object.values(map.buildings)){
-    const [u,v,d]=worldPoint(x,baseY,z);
-    const rand=randomStream(map.seed+round(u*100));
-    const slot={id,u,v,k,runs:[],left:u+left*k,right:u+right*k,top:v+top*k*cell,bottom:v+bottom*k*cell};
-    slots.push(slot);
-    for(let row=max(0,Math.ceil(slot.top));row<=min(H-1,slot.bottom);row++){
-      for(let col=max(0,Math.ceil(slot.left));col<=min(W-1,slot.right);col++){
-        const a=(col-u)/k,b=(row-v)/(k*cell);
-        const f=nearestFace(model.surfaces,a,b);
-        if(!f)continue;
-        const i=row*W+col,distance=d+lineValue(f.depth,a,b)*houseScale*sqrt(3);
-        if(depth[i]>distance+.0001)continue;
-        owner[i]=slots.length;depth[i]=distance;wet[i]=0;
-        const set=chars[f.part],shade=f.part==='windows'?15:(f.tone==='side'?7:13)+rand(-1.6,1.6);
-        cells[i]=style(set[floor(rand()*set.length)],shade,palette[f.part]);
-      }
-    }
-    chimneys.push(worldPoint(x+.845*houseScale,baseY+4.49*houseScale,z-.585*houseScale));
-    const [lu,lv,ld]=worldPoint(x-1.02*houseScale,baseY+1.65*houseScale,z+1.44*houseScale);
-    lights.push({u:lu,v:lv,d:ld,size:3,strength:.5,ink:GOLD,house:id});
-  }
-  // Build hit regions after resolving overlaps between all neighbours.
-  for(let i=0;i<owner.length;){
-    const n=owner[i],start=i++;
-    if(!n)continue;
-    while(i%W&&owner[i]===n)i++;
-    slots[n-1].runs.push([start%W,floor(start/W),i-start]);
-  }
-  return {owner,slots};
-}
-function houseAt(houses,x,y){
-  if(x<0||y<0||x>=W||y>=H)return null;
-  return houses.slots[houses.owner[floor(y)*W+floor(x)]-1]||null;
-}
-</script>
-<script id="actors-module">
-"use strict";
-// Entity positions are map X/Z, independent of resolution, camera and weather.
-const climates=['Ясно','Дождь','Ветер','Обратный дождь'];
-function population(map){
-  const hero={id:'traveller',x:0,z:homeZ};
-  const rabbits=[[-8,34],[7,33],[14,38]].map(([x,z],i)=>({
-    id:'hare-'+i,x,z,dir:1,wait:i*.76,leap:0,speed:0,rng:map.seed+577*i,
-    shelter:map.refuges[i],lift:0,dx:1,dz:0
-  }));
-  return {hero,rabbits,lantern:0};
-}
-// One prevailing wind. Integrate its velocity so the direction of travel
-// stays constant even after hours of running the simulation.
-function gust(t){return .67+.22*sin(t*.73)+.11*sin(t*1.17)}
-function windPhase(t){return .67*t-.22/.73*cos(.73*t)-.11/1.17*cos(1.17*t)}
-function advance(map,actors,pointer,dt,weather=0,t=0){
-  const h=actors.hero,ease=1-exp(-dt*6);
-  const [hx,hy]=worldPoint(h.x,deck+.2,h.z);
-  const near=pointer?clamp(1-hypot((hx+7*detail-pointer.u)*cell,hy-10*detail-pointer.v)/(22*detail)):0;
-  actors.lantern+=ease*(near-actors.lantern);
-  for(const a of actors.rabbits){
-    const random=()=>((a.rng=(Math.imul(a.rng,1664525)+1013904223)>>>0)/4294967296);
-    a.lift+=((weather===3?2.3+sin(t*2+a.x*.3):0)-a.lift)*min(1,dt*4);
-    const [mx,mz]=pointer?onPlane(pointer.u,pointer.v+2*detail,deck+.2+a.lift):[0,0];
-    const dist=pointer?hypot(a.x-mx,a.z-mz):Infinity;
-    const flee=dist<6;
-    a.wait-=dt;
-    if(weather===1||flee){
-      let vx,vz;
-      if(flee){
-        vx=a.x-mx;vz=a.z-mz;
-        if(dist<.2)vx=a.dir;
-      }else{
-        vx=a.shelter[0]-a.x;vz=a.shelter[1]-a.z;
-      }
-      const mag=hypot(vx,vz);
-      a.dx=vx/(mag||1);a.dz=vz/(mag||1);a.speed=mag<.18?0:flee?8:4;a.wait=.12;
-    }else if(a.wait<=0){
-      const angle=random()*TAU;
-      a.dx=cos(angle);a.dz=sin(angle);a.speed=3+random()*2;
-      a.wait=.6+random()*1.05;
-    }
-    const step=a.speed*dt*(weather===2?.52:weather===3?.34:1);
-    const nx=a.x+step*a.dx,nz=a.z+step*a.dz;
-    const valid=(x,z)=>abs(x)<17&&z>29&&z<42&&ground(map,x,z)===MEADOW;
-    if(valid(nx,nz)){a.x=nx;a.z=nz}
-    else if(valid(nx,a.z))a.x=nx;
-    else if(valid(a.x,nz))a.z=nz;
-    else a.wait=0;
-    a.dir=a.dx-a.dz>=0?1:-1;
-    a.leap+=step*1.56;
-    if(a.wait<=.1||!a.speed){
-      if(a.speed)a.wait=(weather===2?2:1)*(.5+random()*2);
-      a.speed=0;a.leap=0;
-    }
-  }
-}
-const cloak=[
- '       _^_      ',
- '      /###\\     ',
- '     /#@@@#\\    ',
- '     |%@@@%|    ',
- '     /%%%%%\\    ',
- '    /@#M|M##\\   ',
- '   /@@#X|@M#|   ',
- '   |@#/M|#X#|   ',
- '  /@@//M|#M#\\   ',
- '  |@X///|#@M|   ',
- ' /@@/#/M|/#%\\   ',
- '/#//#/M/|#@M|   ',
- '~==##/M/|#%#\\   ',
- '   ^^==/^=^^    ',
- '      |   |     ',
- '     /_   L_    '
-];
-
-function inhabitants(pen,actors,t,weather){
-  const {glyph,glow,visible}=pen;
-  const {hero:h,rabbits}=actors;
-  for(const a of [...rabbits,h].sort((a,b)=>a.x+a.z-b.x-b.z)){
-    const [x,y,d]=worldPoint(a.x,deck+.2,a.z);
-    const wind=weather===2?gust(t):.12;
-    function mark(ch,u,v,ink,value,k){
-      if(visible(u,v,d+(y-v)/(2*V)+1.4))glyph(ch,u,v,ink,value,k);
-    }
-    if(a===h){
-      const size=.79*detail;
-
-      const fabric=FLAG;
-      glow(x,y-5*detail,6.6,.88,INK);
-      for(let j=0;j<cloak.length;j++){
-        for(let i=0;i<cloak[j].length;i++){
-          const ch=cloak[j][i];if(ch===' ')continue;
-          const leg=j>=14;
-          const v=leg?12:clamp(9+i*.62+sin(i*2.7+j*.6)*2,6,15);
-          mark(ch,x+(i-8)*size,y+(j-15)*size,leg?ICE:fabric,v,size);
-        }
-      }
-      for(let i=0;i<20+wind*13;i++){
-        const dy=sin(i*.28-(weather===2?windPhase(t)*4.7:t*2.7))*i*.058+i*(weather===1?.19:.08-wind*.14);
-        mark('~%#M='[i%5],x-(4+i)*size,y+(dy-11)*size,fabric,15-i*.17,size);
-      }
-      for(let i=0;i<13;i++)mark('|',x+(8+.09*i)*size,y-i*size,SOIL,14,size);
-      glow(x+9*size,y-13*size,3.8+actors.lantern*6,.85,GOLD);
-      mark('*',x+9*size,y-13*size,GOLD,15,size*1.35);
-    }else{
-      const k=1.3*detail,jump=abs(sin(a.leap)),u=y-1.6*detail*jump-a.lift*V*2;
-      glow(x,y-detail,3.6,.96,INK);
-      const sprite=jump>.44?['    // ','   (o> ','o(@@/  ',' /  \\  ']:['   \\| ','   (o>','o(@@/ ',' /_L  '];
-      sprite.forEach((s,j)=>[...s].forEach((ch,i)=>{
-        if(ch===' ')return;
-        if(a.dir<0)ch=({'/':'\\','\\':'/','>':'<','(':')',L:'J'})[ch]||ch;
-        mark(ch,x+(i-3)*k*a.dir,u+(j-sprite.length+1)*k,
-          ch==='o'&&i>1?GOLD:ICE,j===3?11:15,k);
-      }));
-    }
-  }
-}
-</script>
-<script id="renderer-module">
-"use strict";
-// Palette order follows the surface ids in landscape.js.
-const swatches=[
- ['cbd9ef','72a6df','e7f6ff','ffcc73','67c7a6','4b98e3','ff5747','a99281','78efff','97dfff','769dd1','d89768','02050d','9fe5cf'],
-
-];
-const rgb=swatches.map(s=>s.map(c=>c.match(/../g).map(k=>parseInt(k,16))));
-const tables=rgb.map(s=>s.flatMap(c=>Array.from({length:16},(_,i)=>
-  'rgb('+c.map(v=>min(255,round(3+v*(i/15)**1.11))).join(',')+')')));
-const backdrop='#040812';
-function cameraFor(g){
-  const {width:w,height:h}=g.canvas;
-  const sy=max(w/((W-2)*cell),h/H)*zoom,sx=sy*cell;
-  const cx=clamp(C+panX,w/(2*sx),W-w/(2*sx));
-  const cy=clamp(H/2+panY,h/(2*sy),H-h/(2*sy));
-  return {w,h,sx,sy,ox:w/2-cx*sx,oy:h/2-cy*sy};
-}
-const lightMaps=new Map();
-function canvasFor(w,h){
-  if(typeof document==='undefined')return new OffscreenCanvas(w,h);
-  const c=document.createElement('canvas');c.width=w;c.height=h;return c;
-}
-function halo(ink){
-  const id=ink;
-  if(!lightMaps.has(id)){
-    const c=canvasFor(96,96);
-    const g=c.getContext('2d'),a=g.createRadialGradient(48,48,0,48,48,48);
-    const color=rgb[0][ink].join(',');
-    for(const [k,v] of [[0,1],[.4,ink===INK?.9:.34],[1,0]])a.addColorStop(k,'rgba('+color+','+v+')');
-    g.fillStyle=a;g.fillRect(0,0,96,96);lightMaps.set(id,c);
-  }
-  return lightMaps.get(id);
-}
-function brush(g,cam,s){
-  const {w,h,sx,sy,ox,oy}=cam,pal=tables[0];
-  const [left,top,right,bottom]=cam.clip||[0,0,w,h];
-  let size=0;
-  g.textAlign='center';g.textBaseline='middle';
-  function glyph(ch,x,y,ink,v,k=1){
-    const u=ox+sx*(x+.5),b=oy+sy*(y+.5);
-    if(u<left-sy||b<top-sy||u>right+sy||b>bottom+sy)return;
-    if(k!==size){
-      size=k;g.font=(sy*1.14*k).toFixed(2)+'px "DejaVu Sans Mono",Consolas,monospace';
-    }
-    g.fillStyle=pal[ink*16+clamp(round(v),1,15)];
-    g.fillText(ch,u,b);
-  }
-  function glow(x,y,r,alpha,ink){
-    const u=ox+sx*(x+.5),b=oy+sy*(y+.5),R=r*sy*detail;
-    if(u<left-R||u>right+R||b<top-R||b>bottom+R)return;
-    g.globalAlpha=clamp(alpha);g.drawImage(halo(ink),u-R,b-R,2*R,2*R);g.globalAlpha=1;
-  }
-  function visible(x,y,d){
-    return x>=0&&y>=0&&x<W&&y<H&&s.depth[round(y)*W+round(x)]<=d+.01;
-  }
-  function cloth(ch,x,y,v){
-    g.fillStyle=backdrop;
-    g.fillRect(ox+x*sx,oy+y*sy,sx+.3,sy+.3);
-    glyph(ch,x,y,FLAG,v);
-  }
-  return {glyph,glow,visible,cloth};
-}
-// Pre-render the complete world independently of the camera. Moving the
-// camera samples a rectangle. Rebuild only the visible close-up after input.
-const layers=new WeakMap();
-function bake(s,cam,step=1){
-  const {w,h,sx,sy,ox,oy}=cam;
-  const c=canvasFor(w,h);
-  const g=c.getContext('2d',{alpha:false}),pal=tables[0];
-  g.fillStyle=backdrop;g.fillRect(0,0,w,h);
-  const x0=max(0,floor(-ox/sx)-2),x1=min(W,Math.ceil((w-ox)/sx)+2);
-  const y0=max(0,floor(-oy/sy)-2),y1=min(H,Math.ceil((h-oy)/sy)+2);
-  const {glow}=brush(g,cam,s);
-  glow(151*detail,76*detail,45,.11,FOAM);
-  glow(260*detail,104*detail,55,.16,LAKE);
-  glow(235*detail,96*detail,19,.18,GOLD);
-  g.font=(sy*1.135*step).toFixed(2)+'px "DejaVu Sans Mono",Consolas,monospace';
-  for(let y=y0;y<y1;y+=step)for(let x=x0;x<x1;x+=step){
-    const p=s.cells[y*W+x];if(!p)continue;
-    g.fillStyle=pal[p>>>8];
-    g.fillText(String.fromCharCode(p&255),ox+(x+step/2)*sx,oy+(y+step/2)*sy);
-    if(!s.houses.owner[y*W+x]&&p>>12===GOLD&&(p&255)===35&&y%4===0&&x%2===0)glow(x,y,2.1,.45,GOLD);
-  }
-  return c;
-}
-function texture(s){
-  if(!layers.has(s)){
-    const sy=6,sx=sy*cell;
-    layers.set(s,{base:bake(s,{w:Math.ceil(W*sx),h:H*sy,sx,sy,ox:0,oy:0},2)});
-  }
-  return layers.get(s);
-}
-let refineAfter=0;
-function terrain(g,cam,s){
-  const {w,h,sx,sy,ox,oy}=cam,cache=texture(s);
-  if(sy>4.35&&(g!==screenCtx||performance.now()>=refineAfter&&!drag?.pan)){
-    const key=[w,h,ox,oy,sy].join(',');
-    if(cache.key!==key){cache.detail=bake(s,cam);cache.key=key}
-    g.drawImage(cache.detail,0,0);
-  }else{
-    const k=6/sy;g.drawImage(cache.base,-ox*k,-oy*k,w*k,h*k,0,0,w,h);
-  }
-}
-function banners(pen,s,t,weather){
-  const {visible,cloth}=pen;
-  const force=weather===2?gust(t):0;
-  for(const p of s.flags){
-    const n=round((11+force*5)*detail);
-    for(let i=1;i<=n;i++){
-      const a=(i-1)/n;
-      const dy=a*(1.15*sin(i*.57/detail-(weather===2?windPhase(t)*5.2:t*2.9))+(weather===1?3:1.1)-2.4*force);
-      // Top edge stays attached even in a gale. Test the displaced letter,
-      // not its original row, against the same depth field as the masonry.
-      for(let j=0;j<4*detail;j++){
-        if(i>n-3&&(j===1||j===2))continue;
-        const u=p.u-i,v=p.v+dy+j;
-        if(visible(u,v,p.d-j/(2*V)+.45))
-          cloth(('%#M=')[(i+j)&3],u,v,15-j*.42/detail);
-      }
-    }
-  }
-}
-function climate(pen,s,t,weather){
-  const {glyph,glow,visible}=pen,gale=weather===2,up=weather===3;
-  const travel=windPhase(t),force=gale?gust(t):0;
-  const rng=randomStream(s.seed+421);
-  // A crest arrives from the right, and passes canopy, stems and smoke together.
-  function bend(u,v){return gale?force*(.76+.24*sin(u*.052+v*.019+travel*2.7)):0}
-  for(const p of s.stems){
-    const shift=bend(p.u,p.v),x=p.u+.36*sin(t*1.7+p.u*.1)-shift*3;
-    if(visible(x,p.v,p.d+1.4)){
-      glyph(p.flower?'*':shift>.35?'\\':'/',x,p.v-.7+.55*shift,p.flower?ICE:LEAF,p.flower?15:p.l+3);
-      if(up&&p.flower)glyph('+',x,p.v-2-sin(t*3+p.u),MAGIC,15);
-    }
-  }
-  for(const [x,y,d,rows,ink] of s.crowns){
-    const lean=bend(x,y)*min(rows*.21,3.8)+.22*sin(t+x);
-    for(let i=0;i<3;i++){
-      const u=x-lean*(1-i/3);
-      if(visible(u,y+i,d-i/2.4+.2))glyph(lean>1?'\\':'|',u,y+i,ink,ink===LEAF?11:7);
-    }
-  }
-  for(const [x,y,d] of s.chimneys){
-    for(let j=0;j<10;j++){
-      const a=((up?-t:t)*.18+j/10+x)%1;
-      const k=(a+1)%1;
-      const u=x-k*detail*(3+15*bend(x,y))+sin(7*k-t+x)*k*2,v=y-k*detail*(9-force*6);
-      if(visible(u,v,d+k*3))glyph(k<.34?'~':':',u,v,up?MAGIC:STONE,(weather===1?6:11)*(1-k));
-    }
-  }
-  for(const [x,y,d,h] of s.falls){
-    for(let i=-3*detail;i<=3*detail;i++){
-      const offset=(t*1.15+i*3.13)%1;
-      const a=up?1-((offset+1)%1):(offset+1)%1;
-      const v=y+a*(h*2.4*detail+1);
-      if(visible(x+i,v,d-h*a+1.6))glyph(up?'^':'|',x+i-force*a,v,up?MAGIC:FOAM,15);
-    }
-  }
-  for(const [u,v,ink] of s.spray){
-    const a=(gale?travel*2.8:t*1.5)+v*.42+u*.14;
-    if(sin(a)>.12)glyph(gale?'=':'~',u-.65*cos(a),v,ink,8+6*sin(a));
-    if(gale&&sin(a)>.65&&s.wet[v*W+u-1])glyph('-',u-1,v,ICE,12);
-  }
-  if(weather===1){
-    // Randomise each impact, then trace its drop back from the landing site.
-    for(let j=0;j<930;j++){
-      const clock=rng()+t*rng(.58,1.35),id=floor(clock),a=clock-id;
-      const rand=randomStream((s.seed^Math.imul(id,1387919)^Math.imul(j,908521))>>>0);
-      const x=floor(rand(0,W)),y=floor(rand(0,H+32)),run=rand(45,99);
-      const shower=.68+.19*sin(x*.047+t*.88)+.12*sin(y*.13+t*.61);
-      if(rand()>shower)continue;
-      if(a<.68){
-        const h=run*(1-a/.68),u=x+h*rand(.12,.27);
-        const light=rand(7,15)*min(1,a*9);
-        glyph('/',u,y-h,FOAM,light,j%3?1:1.35);
-        if(j%5===0)glyph('/',u+.26,y-h-1,FOAM,light*.55);
-      }else if(s.wet[x+y*W]){
-        const k=(a-.68)/.32;
-        for(const sign of [-1,1]){
-          const u=round(x+sign*(1+3*k));
-          if(u>=0&&u<W&&s.wet[y*W+u])glyph(sign<0?'(':')',u,y,ICE,15-13*k);
-        }
-      }
-    }
-  }else if(gale){
-    for(let j=0;j<18;j++){
-      const u=((rng()-travel*rng(.045,.075))%1+1)%1*W,v=rng(0,H)+sin(t*1.2+j)*2;
-      glyph(j%3?'~':'*',u,v,j%2?LEAF:BARK,12);
-    }
-  }else if(up){
-    // Inverted currents draw glyphs out of actual lake cells.
-    for(const [x,y,depth] of s.wells){
-      for(let i=0;i<56;i++){
-        const a=i/56*TAU+t*.52,r=detail*(12+2*sin(t*1.7+x));
-        const u=round(x+r*cos(a)),v=round(y+r*.37*sin(a));
-        if(s.wet[u+W*v])glyph(i%2?'~':'=',u,v,FOAM,11+4*sin(3*a+t));
-      }
-      for(let j=0;j<73;j++){
-        const k=(t*.19+j/73)%1,a=k*9+j%2*Math.PI+t*.55;
-        const u=x+(10-7*sin(k*2.7))*cos(a),v=y-k*47*detail+3*sin(a);
-        if(!visible(u,v,depth+k*19+3))continue;
-        glyph(code[j%code.length],u,v,j%4?MAGIC:ICE,15*(1-k**3));
-        if(j%9===0)glow(u,v,3,.44*(1-k),MAGIC);
-      }
-    }
-    for(let i=0;i<140&&s.spray.length;i++){
-      const [x,y]=s.spray[floor(rng()*s.spray.length)];
-      const a=(rng()+t*.29)%1,u=x+4*sin(6*a+i),v=y-38*detail*a;
-      if(visible(u,v,s.depth[x+y*W]+16*a+1))glyph(i%2?'^':code[i%code.length],u,v,MAGIC,15-10*a);
-    }
-  }
-}
-function paint(g,cam,s,t){
-  terrain(g,cam,s);
-  paintEdits(g,cam,s,t);
-  const pen=brush(g,cam,s),{glyph,glow}=pen;
-  for(const l of s.lights){
-    if(l.house&&map.buildings[l.house].asset)continue;
-    if(!pen.visible(l.u,l.v,l.d+1.2))continue;
-    const pulse=weather===3?.67+.32*cos(t*4):.88+.12*sin(t*2+l.u);
-    glow(l.u,l.v,l.size,l.strength*pulse,weather===3?MAGIC:l.ink);
-  }
-  for(const [x,y,a] of s.embers){
-    const u=x+2.6*sin(t*.73+a)-(weather===2?gust(t)*11:0),v=y+1.6*cos(t*.62+a);
-    const k=.5+.5*sin(t*1.37+a);
-    if(weather!==1){glow(u,v,3.3,k*.46,MAGIC);glyph('+',u,v,MAGIC,6+9*k,1.3)}
-  }
-  for(const [x,y] of s.spires)for(let j=0;j<13;j++){
-    const a=(t*6+j*7.31)%16;
-    glyph(code[(floor(t*3)+j)%code.length],x+sin(j*3.1)*9,y+a,FOAM,15-a*.77);
-  }
-  banners(pen,s,t,weather);
-  for(let i=0;i<7;i++){
-    const u=weather===2?W+17-(windPhase(t)*11+W*.27+s.seed%23)%(W+62):(t*4.4+W*.27+s.seed%23)%(W+62)-17;
-    const x=u+(weather===2?1:-1)*abs(i-3)*6,y=25*detail+(i-3)*2.1+sin(t*.72+i)*.76;
-    const wings=sin(t*4.7+i*.86)>.1?'\\/':'/\\';
-    glyph(wings[0],x,y,ICE,11);glyph(wings[1],x+1,y,ICE,11);
-  }
-  climate(pen,s,t,weather);
-  inhabitants(pen,actors,t,weather);
-}
-function renderWorld(g,t){
-  const cam=cameraFor(g);
-  paint(g,cam,scene,t);
-  return cam;
-}
-</script>
-<script id="transfer-module">
-"use strict";
-
-// v1 is an in-memory copy, independent of both the active tab and the map.
-function snapshotHouse(at){
-  if(settings.object!=='House_01')throw Error('Выберите модель дома');
-  const data=structuredClone({version:1,settings,partsState:{House_01:partsState.House_01},motion,at});
-  const parts=data.partsState.House_01;
-  for(const key of ['walls','foundation','roof','windows','frame','door','chimney']){
-    const material=parts[key];
-    if(!material||!(material.characterSet==='inherit'||Object.hasOwn(characterSets,material.characterSet)))
-      throw Error('Проверьте материал дома');
-    for(const [field,{max}] of Object.entries(materialFields)){
-      const v=material[field];
-      if(!Number.isFinite(v)||v<0||v>max)throw Error('Проверьте параметры материала');
-    }
-  }
-  if(!['screen','surface'].includes(settings.mode)||!Object.hasOwn(characterSets,settings.characterSet)
-    ||!(settings.resolution>=50&&settings.resolution<=180&&settings.density>=0&&settings.density<=100)
-    ||!Number.isInteger(settings.seed)||settings.seed<0||settings.seed>4294967295)
-    throw Error('Проверьте настройки модели');
-  return data;
-}
-
-// Keep the editor grayscale. On the map the same glyphs receive local light.
-const houseInks={windows:GOLD,roof:ROOF,door:BARK,frame:BARK,foundation:SLATE};
-function moonlight(part,color){
-  const level=parseInt(color.slice(1,3),16);
-  if(!level)return '#000000';
-  const ink=houseInks[part]??STONE;
-  const gain=part==='windows'?2.9:part==='roof'?1.45:1.04;
-  return tables[0][ink*16+clamp(round(level*gain/17),1,15)];
-}
-const houseLayers=new WeakMap();
-const pixelsPerUnit=126,layerSize=768;
-function houseImage(asset,t){
-  const step=asset.motion.playing?floor((t-asset.at)*15):0;
-  let cache=houseLayers.get(asset);
-  if(cache?.step===step)return cache.image;
-  const image=cache?.image||canvasFor(layerSize,layerSize);
-  const ctx=image.getContext('2d'),model=scenes.House_01;
-  ctx.resetTransform();ctx.clearRect(0,0,layerSize,layerSize);
-  ctx.translate(layerSize/2,layerSize/2);
-  ctx.scale(pixelsPerUnit,pixelsPerUnit);
-  ctx.translate(-model.centerX,-model.centerY);
-  const scale=referenceHeight/(model.bounds.bottom-model.bounds.top)*asset.settings.resolution/100;
-  ctx.scale(1/scale,1/scale);
-  ctx.font=fontSize+'px '+getComputedStyle(canvas).fontFamily;
-  ctx.textAlign='center';ctx.textBaseline='alphabetic';
-  const playback={...asset.motion,time:asset.motion.time+step/15*asset.motion.speed};
-  objectPainter(ctx,{...asset,motion:playback},moonlight)(model,scale,measureGrid(ctx));
-  houseLayers.set(asset,{image,step});
-  return image;
-}
-function paintEdits(g,cam,s,t){
-  const {sx,sy,ox,oy,w,h}=cam,model=scenes.House_01;
-  for(const slot of s.houses.slots){
-    const asset=map.buildings[slot.id].asset;
-    if(!asset||!slot.runs.length||ox+slot.right*sx<0||oy+slot.bottom*sy<0||
-       ox+slot.left*sx>w||oy+slot.top*sy>h)continue;
-    const image=houseImage(asset,t);
-    const unit=slot.k*sx,size=layerSize*unit/pixelsPerUnit;
-    const x=ox+(slot.u+.5)*sx+model.centerX*unit-size/2;
-    const y=oy+(slot.v+.5)*sy+model.centerY*unit-size/2;
-    g.save();
-    g.beginPath();
-    for(const [a,b,n] of slot.runs)g.rect(ox+a*sx,oy+b*sy,n*sx,sy);
-    g.clip();
-    g.fillStyle=backdrop;g.fillRect(x,y,size,size);
-    g.drawImage(image,x,y,size,size);
-    g.restore();
-  }
-}
-</script>
 <script id="crossing-module">
 "use strict";
 const $=id=>document.getElementById(id);
 const view=$('view'), screenCtx=view.getContext('2d',{alpha:false});
-let seed=Number(new URL(location.href).searchParams.get('seed'));
-if(!Number.isInteger(seed)||seed<1||seed>999999)seed=7319;
+const seed=SCENE_SEED;
 let time=0,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 let zoom=1,panX=0,panY=0,busy=false,drag=null,scene,camera,last=0;
 let map,actors,weather=0;
-let dirty=false,settleTimer;
-function cameraChanged(){
-  refineAfter=performance.now()+140;dirty=true;
-  clearTimeout(settleTimer);
-  settleTimer=setTimeout(()=>{dirty=true},165);
-}
+let dirty=false;
+function cameraChanged(){dirty=true}
 function changeWeather(){
   if(busy)return;
   weather=(weather+1)%climates.length;
@@ -2361,14 +2409,10 @@ function toast(message){
   $('notice').textContent=message;$('notice').hidden=false;
   toastTimer=setTimeout(()=>$('notice').hidden=true,3000);
 }
-function setup(built){
-  map=built?.map||geography(seed);actors=population(map);
-  scene=built?.scene||world(map);
-  if(built)layers.set(scene,{base:built.image});
-  $('num').textContent=String(seed).padStart(4,'0');
-  $('district').textContent=districts[map.type];
+function setup(){
+  map=geography();actors=population(map);scene=world(map);
   choices=scene.houses.slots.filter(slot=>slot.runs.reduce((n,r)=>n+r[2],0)>180);
-  selected=choices.find(slot=>slot.id==='island-2-b')||choices[0];
+  selected=choices.find(slot=>slot.id==='mill')||choices[0];
   target.replaceChildren(...choices.map(slot=>new Option(map.buildings[slot.id].name,slot.id)));
   hovered=null;
   updateTarget();
@@ -2394,7 +2438,10 @@ function mark(){
   $('target-name').textContent=map.buildings[slot.id].name;
 }
 function draw(){
-  camera=renderWorld(screenCtx,time);mark();
+  const previous=camera;
+  camera=renderWorld(screenCtx,time);
+  if(previous&&camera.ox===previous.ox&&camera.oy===previous.oy&&camera.sx===previous.sx&&camera.w===previous.w&&camera.h===previous.h)return;
+  mark();
   $('fit').textContent=round(zoom*100)+'%';
 }
 function resize(){
@@ -2411,13 +2458,14 @@ function focusHouse(){
   cameraChanged();
 }
 function editHouse(slot){
-  if(generating||busy)return;
+  if(busy)return;
   if(studio.hidden)overview={zoom,panX,panY};
+  $('destination').disabled=true;
   selected=slot;
   studio.hidden=false;
   $('open').setAttribute('aria-expanded','true');
   $('open').lastChild.textContent='К сцене';
-  updateTarget();focusHouse();resize();render();
+  updateTarget();focusHouse();resize();mark();render();
 }
 function enlarge(value){
   $('viewport').classList.toggle('big',value);
@@ -2428,6 +2476,7 @@ function enlarge(value){
 function closeStudio(){
   if(studio.hidden)return;
   enlarge(false);studio.hidden=true;
+  $('destination').disabled=false;
   $('open').setAttribute('aria-expanded','false');
   $('open').lastChild.textContent='Изменить дом';
   ({zoom,panX,panY}=overview);
@@ -2439,7 +2488,7 @@ $('enlarge').onclick=()=>enlarge(!$('viewport').classList.contains('big'));
 $('locate').onclick=focusHouse;
 target.onchange=()=>editHouse(choices.find(h=>h.id===target.value));
 function changeHouse(action){
-  if(busy||generating)return;
+  if(busy)return;
   const h=map.buildings[selected.id];
   if(action==='undo'){
     if(!Object.hasOwn(h,'previous'))return;
@@ -2473,13 +2522,15 @@ function track(e){
   const r=view.getBoundingClientRect();
   pointer={x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};
   const p=cursorPoint(),hit=p&&houseAt(scene.houses,p.u+.5,p.v+.5);
-  hovered=choices.includes(hit)?hit:null;
+  const next=choices.includes(hit)?hit:null;
+  if(next===hovered&&view.style.cursor===(drag?.pan?'grabbing':hovered?'pointer':'grab'))return;
+  hovered=next;
   view.style.cursor=drag?.pan?'grabbing':hovered?'pointer':'grab';
   mark();
 }
 function worldTick(now){
-  if(!busy&&(now-last>=30||dirty)){
-    const dt=clamp((now-last)/1000,0,.16);
+  if(!busy&&(now-last>=16||dirty)){
+    const dt=last?clamp((now-last)/1000,0,.16):0;
     last=now;
     if(playing){
       time+=dt;
@@ -2498,63 +2549,20 @@ function statusUI(){
   $('pause').textContent=playing?'Ⅱ':'▶';
   $('pause').setAttribute('aria-label',playing?'Приостановить сцену':'Запустить сцену');
 }
-// Offload generation and the overview to a worker when supported.
-let generating=false;
-function prepareSeed(value){
-  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return Promise.resolve(null);
-  return new Promise(resolve=>{
-    const source=['geometry','objects','landscape','houses','renderer'].map(name=>{
-      const module=$(name+'-module');
-      return module.src?'importScripts('+JSON.stringify(module.src)+');':module.textContent;
-    }).join('\n')+`
-      self.onmessage=({data})=>{
-        const map=geography(data),scene=world(map);
-        const image=texture(scene).base.transferToImageBitmap();
-        self.postMessage({scene,map,image},[image]);
-      };
-    `;
-    const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
-    let worker,timer;
-    const finish=out=>{
-      clearTimeout(timer);worker?.terminate();URL.revokeObjectURL(url);resolve(out);
-    };
-    try{
-      worker=new Worker(url);
-      timer=setTimeout(()=>finish(null),8000);
-      worker.onerror=e=>{e.preventDefault();finish(null)};
-      worker.onmessage=e=>finish(e.data);
-      worker.postMessage(value);
-    }catch{finish(null)}
-  });
-}
-
-async function next(){
-  if(busy||generating)return;
-  if(Object.values(map.buildings).some(h=>h.asset)&&!confirm('На новой карте дома вернутся к исходному виду. Создать карту?'))return;
-  generating=true;$('next').disabled=true;$('num').textContent='····';
-  const type=(indexOfSeed(seed)+1)%4;
-  const value=1000+floor(Math.random()*2250)*4+(type+3)%4;
-  try{
-    const built=await prepareSeed(value).catch(()=>null);
-    layers.get(scene)?.base.close?.();
-    drag=null;pointer=null;time=0;zoom=1;panX=panY=0;seed=value;
-    overview={zoom,panX,panY};setup(built);
-    if(!studio.hidden)focusHouse();
-    const url=new URL(location.href);url.searchParams.set('seed',seed);
-    if(location.protocol!=='file:')history.replaceState(null,'',url);
-    draw();
-  }finally{
-    generating=false;$('next').disabled=false;
-  }
-}
-$('next').onclick=next;
+$('destination').onchange=()=>{
+  const id=$('destination').value;
+  if(!id){fit();return}
+  const [u,v]=worldPoint(...map.landmarks[id]);
+  zoom=id==='keep'?1.9:2.55;panX=u-C;panY=v-H/2;
+  cameraChanged();
+};
 $('pause').onclick=()=>{playing=!playing;statusUI()};
 function clean(){
   $('show').hidden=!document.body.classList.toggle('clean');
   $('exports').hidden=true;$('save').setAttribute('aria-expanded','false');
 }
 $('hide').onclick=$('show').onclick=clean;
-function fit(){zoom=1;panX=panY=0;cameraChanged()}
+function fit(){$('destination').value='';zoom=1;panX=panY=0;cameraChanged()}
 function zoomAt(factor,u=.5,v=.5){
   const {w,h,sx,sy,ox,oy}=cameraFor(screenCtx),x=u*w,y=v*h;
   const next=clamp(zoom*factor,1,7);
@@ -2597,7 +2605,7 @@ view.onpointerup=e=>{
   const click=!drag.pan;
   drag=null;track(e);
   if(click&&hovered&&$('show').hidden)editHouse(hovered);
-  if(!click)cameraChanged();
+  if(!click){view.style.cursor=hovered?'pointer':'grab';cameraChanged()}
 };
 function leave(){pointer=null;hovered=null;mark()}
 view.onpointerleave=leave;
@@ -2614,7 +2622,7 @@ window.onkeydown=e=>{
     return;
   }
   if(e.target.matches('input,select,textarea,summary')||e.code==='Space'&&e.target.matches('button'))return;
-  const id=({Space:'pause',KeyP:'weather',KeyH:'hide',KeyN:'next'})[e.code];
+  const id=({Space:'pause',KeyP:'weather',KeyH:'hide'})[e.code];
   if(id){e.preventDefault();$(id).click()}
 };
 setup();resize();statusUI();
@@ -2751,7 +2759,7 @@ $('png').onclick=()=>{
   view.toBlob(b=>download(b,'png'));
 };
 async function capture(){
-  if(busy||generating)return;
+  if(busy)return;
   toggleMenu(false);busy=true;
   const before={actors},point=cursorPoint();
   const fps=12,frames=5*fps;
