@@ -60,46 +60,45 @@ function brush(g,cam,s){
   }
   return {glyph,glow,visible,cloth};
 }
-// Pre-render the complete world independently of the camera. Moving the
-// camera samples a rectangle. Rebuild only the visible close-up after input.
+// A single projection at fixed resolution for all zoom levels. Never
+// switch the grid on drag or rebuild thousands of glyphs on pointerup.
 const layers=new WeakMap();
-function bake(s,cam,step=1){
-  const {w,h,sx,sy,ox,oy}=cam;
+const rasterHeight=10;
+function bake(s){
+  const sy=rasterHeight,sx=sy*cell,w=Math.ceil(W*sx),h=H*sy;
   const c=canvasFor(w,h);
   const g=c.getContext('2d',{alpha:false}),pal=tables[0];
   g.fillStyle=backdrop;g.fillRect(0,0,w,h);
-  const x0=max(0,floor(-ox/sx)-2),x1=min(W,Math.ceil((w-ox)/sx)+2);
-  const y0=max(0,floor(-oy/sy)-2),y1=min(H,Math.ceil((h-oy)/sy)+2);
-  const {glow}=brush(g,cam,s);
-  glow(151*detail,76*detail,45,.11,FOAM);
-  glow(260*detail,104*detail,55,.16,LAKE);
-  glow(235*detail,96*detail,19,.18,GOLD);
-  g.font=(sy*1.135*step).toFixed(2)+'px "DejaVu Sans Mono",Consolas,monospace';
-  for(let y=y0;y<y1;y+=step)for(let x=x0;x<x1;x+=step){
-    const p=s.cells[y*W+x];if(!p)continue;
+  const {glow}=brush(g,{w,h,sx,sy,ox:0,oy:0},s);
+  glow(C,124,75,.14,ROOF);
+  glow(C-132,192,42,.13,FOAM);
+  glow(C+48,150,46,.1,GOLD);
+  g.font='bold 11.5px "DejaVu Sans Mono",Consolas,monospace';
+  for(let i=0;i<s.cells.length;i++){
+    const p=s.cells[i];
+    if(!p||(p&255)===32||s.houses.owner[i])continue;
+    const x=i%W,y=floor(i/W);
     g.fillStyle=pal[p>>>8];
-    g.fillText(String.fromCharCode(p&255),ox+(x+step/2)*sx,oy+(y+step/2)*sy);
-    if(!s.houses.owner[y*W+x]&&p>>12===GOLD&&(p&255)===35&&y%4===0&&x%2===0)glow(x,y,2.1,.45,GOLD);
+    g.fillText(String.fromCharCode(p&255),(x+.5)*sx,(y+.5)*sy);
+    if(p>>12===GOLD&&(p&255)===35&&y%4===0&&x%3===0)glow(x,y,1.9,.38,GOLD);
   }
-  return c;
-}
-function texture(s){
-  if(!layers.has(s)){
-    const sy=6,sx=sy*cell;
-    layers.set(s,{base:bake(s,{w:Math.ceil(W*sx),h:H*sy,sx,sy,ox:0,oy:0},2)});
+  // Filter the same pixels once for distant views. All levels contain
+  // exactly the same glyphs. No full-size resampling on each pan.
+  const pyramid=[c];
+  for(let level=1;level<=2;level++){
+    const image=canvasFor(Math.ceil(W*sx/2**level),h/2**level);
+    const target=image.getContext('2d',{alpha:false});
+    target.drawImage(pyramid[level-1],0,0,pyramid[level-1].width/2,image.height);
+    pyramid.push(image);
   }
-  return layers.get(s);
+  return pyramid;
 }
-let refineAfter=0;
 function terrain(g,cam,s){
-  const {w,h,sx,sy,ox,oy}=cam,cache=texture(s);
-  if(sy>4.35&&(g!==screenCtx||performance.now()>=refineAfter&&!drag?.pan)){
-    const key=[w,h,ox,oy,sy].join(',');
-    if(cache.key!==key){cache.detail=bake(s,cam);cache.key=key}
-    g.drawImage(cache.detail,0,0);
-  }else{
-    const k=6/sy;g.drawImage(cache.base,-ox*k,-oy*k,w*k,h*k,0,0,w,h);
-  }
+  if(!layers.has(s))layers.set(s,bake(s));
+  const {w,h,sy,ox,oy}=cam;
+  const level=sy<=3.35?2:sy<=6.7?1:0;
+  const k=rasterHeight/(sy*2**level);
+  g.drawImage(layers.get(s)[level],-ox*k,-oy*k,w*k,h*k,0,0,w,h);
 }
 function banners(pen,s,t,weather){
   const {visible,cloth}=pen;
@@ -129,7 +128,7 @@ function climate(pen,s,t,weather){
   for(const p of s.stems){
     const shift=bend(p.u,p.v),x=p.u+.36*sin(t*1.7+p.u*.1)-shift*3;
     if(visible(x,p.v,p.d+1.4)){
-      glyph(p.flower?'*':shift>.35?'\\':'/',x,p.v-.7+.55*shift,p.flower?ICE:LEAF,p.flower?15:p.l+3);
+      glyph(p.flower?'*':shift>.35?'\\':'/',x,p.v-.7+.55*shift,p.flower?ICE:p.grain?GOLD:LEAF,p.flower?15:p.l+3);
       if(up&&p.flower)glyph('+',x,p.v-2-sin(t*3+p.u),MAGIC,15);
     }
   }
@@ -146,14 +145,6 @@ function climate(pen,s,t,weather){
       const k=(a+1)%1;
       const u=x-k*detail*(3+15*bend(x,y))+sin(7*k-t+x)*k*2,v=y-k*detail*(9-force*6);
       if(visible(u,v,d+k*3))glyph(k<.34?'~':':',u,v,up?MAGIC:STONE,(weather===1?6:11)*(1-k));
-    }
-  }
-  for(const [x,y,d,h] of s.falls){
-    for(let i=-3*detail;i<=3*detail;i++){
-      const offset=(t*1.15+i*3.13)%1;
-      const a=up?1-((offset+1)%1):(offset+1)%1;
-      const v=y+a*(h*2.4*detail+1);
-      if(visible(x+i,v,d-h*a+1.6))glyph(up?'^':'|',x+i-force*a,v,up?MAGIC:FOAM,15);
     }
   }
   for(const [u,v,ink] of s.spray){
@@ -210,12 +201,35 @@ function climate(pen,s,t,weather){
     }
   }
 }
+// Reuse the cropped background while only the weather and actors move.
+let viewportCache;
+function paintBackground(g,cam,s,t){
+  const {w,h,sx,ox,oy}=cam;
+  const key=[w,h,sx,ox,oy].join('/');
+  const assets=Object.values(map.buildings).map(house=>house.asset);
+  const animated=assets.some(asset=>asset?.motion.playing);
+  const hit=viewportCache?.key===key&&viewportCache.scene===s&&
+    assets.every((asset,i)=>asset===viewportCache.assets[i]);
+  if(!hit){
+    const c=viewportCache?.image;
+    const image=c&&c.width===w&&c.height===h?c:canvasFor(w,h);
+    const target=image.getContext('2d',{alpha:false});
+    terrain(target,cam,s);
+    if(!animated)paintEdits(target,cam,s,t);
+    viewportCache={key,scene:s,image,assets};
+  }
+  g.drawImage(viewportCache.image,0,0);
+  if(animated)paintEdits(g,cam,s,t);
+}
 function paint(g,cam,s,t){
-  terrain(g,cam,s);
-  paintEdits(g,cam,s,t);
+  paintBackground(g,cam,s,t);
   const pen=brush(g,cam,s),{glyph,glow}=pen;
   for(const l of s.lights){
-    if(l.house&&map.buildings[l.house].asset)continue;
+    if(l.house){
+      const asset=map.buildings[l.house].asset;
+      const windows=asset?.partsState.House_01.windows;
+      if(windows&&(!asset.settings.density||!windows.brightness||!windows.density||windows.fragmentation===100))continue;
+    }
     if(!pen.visible(l.u,l.v,l.d+1.2))continue;
     const pulse=weather===3?.67+.32*cos(t*4):.88+.12*sin(t*2+l.u);
     glow(l.u,l.v,l.size,l.strength*pulse,weather===3?MAGIC:l.ink);
@@ -224,10 +238,6 @@ function paint(g,cam,s,t){
     const u=x+2.6*sin(t*.73+a)-(weather===2?gust(t)*11:0),v=y+1.6*cos(t*.62+a);
     const k=.5+.5*sin(t*1.37+a);
     if(weather!==1){glow(u,v,3.3,k*.46,MAGIC);glyph('+',u,v,MAGIC,6+9*k,1.3)}
-  }
-  for(const [x,y] of s.spires)for(let j=0;j<13;j++){
-    const a=(t*6+j*7.31)%16;
-    glyph(code[(floor(t*3)+j)%code.length],x+sin(j*3.1)*9,y+a,FOAM,15-a*.77);
   }
   banners(pen,s,t,weather);
   for(let i=0;i<7;i++){

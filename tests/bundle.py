@@ -1,4 +1,4 @@
-"""Verify clean builds, offline scripts and Worker inputs without a browser."""
+"""Verify clean builds, offline scripts and shared components without a browser."""
 from pathlib import Path
 import re
 import shutil
@@ -28,11 +28,13 @@ class BuildTest(unittest.TestCase):
                 self.assertEqual('data-edit="1"' in text, page == "editor.html")
                 ids = re.findall(r' id="([^"]+)"', text)
                 self.assertEqual(len(ids), len(set(ids)))
-                for name in ("studio", "target", "apply", "view", "preview", "undo"):
+                for name in ("studio", "target", "apply", "view", "preview", "undo", "palette", "destination"):
                     self.assertIn(name, ids)
-                for name in ("tear", "event", "export-roof", "roof-transfer"):
+                for name in ("tear", "event", "export-roof", "roof-transfer", "next"):
                     self.assertNotIn(name, ids)
                 self.assertNotIn("KeyF", text)
+                self.assertNotIn("KeyN", text)
+                self.assertNotIn("refineAfter", text)
                 self.assertNotIn("makeRift", text)
                 self.assertNotIn('rel="stylesheet"', text)
                 self.assertNotRegex(text, r"<script[^>]*\bsrc=")

@@ -14,15 +14,10 @@ function layer(w,h){
   c.width=w;c.height=h;
   return c.getContext('2d',{willReadFrequently:true});
 }
-const districts=['CITADEL','TWIN SPIRES','VIADUCT','SKY REEF'];
+const SCENE_SEED=7320,deck=2,homeZ=31.5;
+const BLOCK=0,WATER=1,MEADOW=2,TRAIL=3,BRIDGE=4,COURT=5;
 const code='10=~+%#[]/<>?{}*';
-const indexOfSeed=seed=>(seed+1)%4;
-const BLOCK=0,WATER=1,MEADOW=2,TRAIL=3,BRIDGE=4;
-const gateZ=6,homeZ=35,deck=2;
-const WEST_COTTAGE='cottage-west';
-// Same orthogonal basis as House_01. X and Z span the floor, Y is up.
-// One common scale and a correction for the non-square character cell.
-const U=3.25*detail,V=U*cell/sqrt(3),origin=85*detail;
+const U=3.25*detail,V=U*cell/sqrt(3),origin=157;
 function worldPoint(x,y,z){
   return [C+(x-z)*U,origin+(x+z-2*y)*V,x+y+z];
 }
@@ -30,72 +25,57 @@ function onPlane(u,v,y){
   const a=(u-C)/U,b=(v-origin)/V+2*y;
   return [(a+b)/2,(b-a)/2];
 }
-function geography(seed){
-  const type=indexOfSeed(seed),rng=randomStream(seed*637);
-  const shore=26+round(rng(-2,2)),phase=rng(0,6);
-  const land=new Uint8Array(161*161);
-  const features=[],refuges=[];
-  function area(x,z){
-    if(abs(x)<16&&z>=-24&&z<gateZ)return BLOCK;
-    const bank=shore+round(sin(x*.35+phase)*1.45+sin(.112*x)*2);
-    if(z>=bank&&z<52+sin(.4*x)*3&&x>=-38&&x<28){
-      return abs(x-max(0,z-homeZ)*.65)<3?TRAIL:MEADOW;
-    }
-    if(abs(x)<=2&&z>=gateZ&&z<=bank)return BRIDGE;
-    return WATER;
+// One plan in world coordinates. Front doors face +Z. Road segments are
+// shared by paving, lampposts and walking routes, including the bridge.
+function geography(){
+  const buildings={},roads=[],woods=[],refuges=[[-11,35],[9,36],[16,34]];
+  const house=(id,name,x,z)=>{buildings[id]={id,name,x,z,baseY:deck,type:'House_01'}};
+  house('cottage-west','Дом ткача',-14,-1);
+  house('mill','Дом мельника',-14,9);
+  house('baker','Пекарня',-6,11);
+  house('cottage-east','Дом писца',14,-2);
+  house('potter','Дом гончара',14,7);
+  house('herbalist','Дом травницы',7,12);
+  const road=(a,b,width=1)=>roads.push({a,b,width});
+  road([0,5],[0,32],1.6);
+  road([-17,5],[17,5],1.28);
+  road([-7,-3],[-7,5],1.38);
+  road([8,-8],[8,5],1.22);
+  road([-16,15],[16,15]);
+  road([-10,5],[-10,15]);
+  road([10,5],[10,15]);
+  for(const h of Object.values(buildings))road([h.x,h.z+1.6],[h.x,h.z<2?5:15],.83);
+  road([0,32],[6,42],1.55);
+  road([6,42],[4,53],1.4);
+  const trees=randomStream(SCENE_SEED+91);
+  for(let x=-78;x<78;x+=1.75)for(let z=-78;z<78;z+=1.75){
+    const a=x+trees(-.72,.72),b=z+trees(-.72,.72),edge=max(abs(a),abs(b));
+    if(edge<29||b>28&&abs(a-4)<6||b>28&&b<40&&a> -17&&a<22)continue;
+    const density=clamp((edge-31+3*sin(a*.25)+2*cos(b*.3))/23,0,.24);
+    if(trees()>density)continue;
+    const [u,v]=worldPoint(a,deck,b);
+    if(u< -12||u>W+12||v<0||v>H+40)continue;
+    woods.push({x:a,z:b,h:trees(3.2,8.2),far:edge>42});
   }
-  for(let z=-80;z<=80;z++)for(let x=-80;x<=80;x++)land[(z+80)*161+x+80]=area(x,z);
-  function grove(x,z,h){
-    features.push({kind:'pine',x,z,h});
-    if(area(x,z)===MEADOW)land[(z+80)*161+x+80]=BLOCK;
+  for(const [x,z] of refuges)woods.push({x:x+2,z:z+1,h:5});
+  const landmarks={keep:[-7,10,-8],church:[9,7,-12],market:[1,3,0],bridge:[0,2,24],forest:[2,2,36]};
+  return {seed:SCENE_SEED,landmarks,buildings,roads,woods,refuges};
+}
+function roadAt(map,x,z){
+  for(const {a:[ax,az],b:[bx,bz],width} of map.roads){
+    if(x<min(ax,bx)-width||x>max(ax,bx)+width||z<min(az,bz)-width||z>max(az,bz)+width)continue;
+    const dx=bx-ax,dz=bz-az,t=clamp(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz));
+    if((x-ax-dx*t)**2+(z-az-dz*t)**2<=width**2)return true;
   }
-  for(let i=0;i<130;i++){
-    const x=round(rng(-37,27)),z=round(rng(22,51));
-    if(area(x,z)===MEADOW&&(abs(x)>17||z>43||z<28&&abs(x)>7))grove(x,z,rng(2,7));
-  }
-  for(const [x,z] of [[-13,33],[14,34],[10,41]]){
-    grove(x,z,5);refuges.push([x+(x<0?2:-2),z]);
-  }
-  const heights=new Uint8Array(161*161),woods=[];
-  // Banks enter the map from the north and west. Their intersection opens
-  // into a glacial basin. Keep the two inhabited islands on water.
-  for(let x=-80;x<=80;x++)for(let z=-80;z<=80;z++){
-    const west=-43-x+4*sin(z*.23+phase)+2*cos(z*.53)+.8*sin(z*1.41);
-    const north=-34-z+3.3*cos(x*.21+phase)+2*sin(x*.52)+sin(x*1.23);
-    const head=-36-(x+z)*.74+4*sin((x-z)*.26+phase)+2*cos(z*.54);
-    const east=x-44+4*sin(z*.32)+1.2*sin(z*1.61);
-    const edge=max(north,west,head,east);
-    if(edge<=0||x< -24&&x>=-39&&abs(z+5)<8)continue;
-    const h=clamp(1+floor(edge*.36+sin(x*.21+z*.25)+.6*cos(z*.44)),1,9);
-    heights[(z+80)*161+x+80]=h;
-    land[(z+80)*161+x+80]=BLOCK;
-    if(edge>2&&rng()<.135+.09*sin(x*.3+z*.12)){
-      const [u,v]=worldPoint(x,h,z);
-      if(u>0&&u<W&&v>0&&v<H+16)woods.push({x,z,base:h,h:rng(2,7)});
-    }
-  }
-  // Building placement has its own stream, independent of raster resolution.
-  const buildings={},placement=randomStream(seed*719);
-  function add(id,name,x,z,baseY=2.45){
-    buildings[id]={id,name,x,z,baseY,type:'House_01'};
-  }
-  add(WEST_COTTAGE,'Западный дом',-8.2,.3);
-  add('cottage-east','Восточный дом',8.2,.3);
-  if(type!==1){
-    add('north-west','Северо-западный дом',-9,-13);
-    add('north-east','Северо-восточный дом',9,-13);
-  }
-  const islands=[[-32,-5,'Маяк'],[30,-13,'Утёс'],[30,12,'Гавань']].map(([x,z,title],i)=>{
-    const base=type===3?placement(4,7):placement(1,2.4);
-    add('island-'+i+'-a',title+' · 01',x-2,z+1,base);
-    add('island-'+i+'-b',title+' · 02',x+3,z-3,base);
-    return {x,z,base};
-  });
-  return {seed,type,shore,phase,land,heights,woods,features,refuges,buildings,islands};
+  return false;
 }
 function ground(map,x,z){
-  x=round(x);z=round(z);
-  return abs(x)>80||abs(z)>80?BLOCK:map.land[(z+80)*161+x+80];
+  const edge=max(abs(x),abs(z));
+  if(edge>21&&edge<28)return z>21&&abs(x)<=2.15?BRIDGE:WATER;
+  if((edge<=21||z>=28&&abs(x)<12)&&roadAt(map,x,z))return TRAIL;
+  if(edge>21)return MEADOW;
+  if(edge>19.2)return BLOCK;
+  return x>=-4&&x<=6&&z>=-5&&z<=5?TRAIL:COURT;
 }
 // A projected cell keeps the nearest surface along the camera ray.
 // Packed style = 8-bit glyph plus a 4-bit intensity and a palette index.
@@ -103,10 +83,10 @@ const style=(ch,v,ink)=>ch.charCodeAt(0)|(clamp(round(v),1,15)<<8)|(ink<<12);
 const STONE=0,ROOF=1,ICE=2,GOLD=3,LEAF=4,LAKE=5,FLAG=6,SOIL=7,
       MAGIC=8,FOAM=9,SLATE=10,BARK=11,INK=12,RUNE=13;
 function world(map){
-  const {seed,type}=map,r=randomStream(seed),pick=s=>s[floor(r()*s.length)];
+  const {seed}=map,r=randomStream(seed),pick=s=>s[floor(r()*s.length)];
   const cells=new Uint16Array(W*H),depth=new Float32Array(W*H).fill(-999);
   const wet=new Uint8Array(W*H),mirror=new Uint16Array(W*H);
-  const crowns=[],chimneys=[],flags=[],lights=[],stems=[],spray=[],embers=[],spires=[];
+  const crowns=[],chimneys=[],flags=[],lights=[],stems=[],spray=[],embers=[];
 
   const put=(u,v,d,ch,l,m)=>{
     u=round(u);v=round(v);
@@ -145,44 +125,41 @@ function world(map){
     }
   }
   const mirrorDepth=new Float32Array(W*H).fill(-999);
-  // A continuous height field around the reservoir. A camera ray runs
-  // parallel to (1,1,1), so a unit of height adds one to both ground axes.
-  const heightAt=(x,z)=>abs(x)>80||abs(z)>80?0:map.heights[(round(z)+80)*161+round(x)+80];
-  const distant=randomStream(seed*127);
+  // Stone terrace, lowered water and raised outer banks. Resolve the deck
+  // first so paving and bridge entrances share their elevation exactly.
   for(let v=0;v<H;v++)for(let u=0;u<W;u++){
-    const i=u+v*W,[x,z]=onPlane(u,v,0);
-    wet[i]=1;depth[i]=x+z;
-    const pool=exp(-((x+22)**2+(z-1)**2)/150)+exp(-((x-21)**2+(z-18)**2)/180);
-    const ripple=sin(x*.46+z*.41+sin(z*.42))+sin(x*.33-z*.19);
-    cells[i]=style(pick('_~-=..-'),r(3,8)+pool*4+ripple,pool>.48&&r()<pool*.32?FOAM:LAKE);
-    for(let y=10;y>0;y-=.5){
-      const gx=x+y,gz=z+y,level=heightAt(gx,gz);
-      if(level<y)continue;
-      const top=level===y;
-      const drop=level-min(heightAt(gx+.8,gz),heightAt(gx,gz+.8));
-      const rim=drop>1;
-      const sun=sin(gx*.54+gz*.21)*1.6+cos(gz*.36);
-      let value=(top?(rim?11:6.4):5.6)+sun+distant(-1.6,1.6);
-      const rock=top?rim?pick('X^#=+'):pick('..;/v:+='):pick('!/|l:;i\\');
-      put(u,v,gx+gz+y,rock,value,top?(rim?STONE:LEAF):SLATE);
-      break;
+    const i=v*W+u,[x,z]=onPlane(u,v,deck);
+    const tile=ground(map,x,z),edge=max(abs(x),abs(z));
+    if(tile===WATER||tile===BRIDGE){
+      const [a,b]=onPlane(u,v,0);
+      depth[i]=a+b;wet[i]=1;
+      const rim=max(abs(a),abs(b))>27.55||edge<21.45;
+      const wave=sin(a*.55+b*.48)+cos(b*1.7);
+      cells[i]=style(rim?pick('~~=_.'):pick('~-_=..~= '),rim?15:r(8,14)+wave,rim?FOAM:LAKE);
+      continue;
     }
-    const [gx,gz]=onPlane(u,v,deck);
-    const tile=ground(map,gx,gz);
-    if(heightAt(gx,gz)||gz<18||tile===WATER||tile===BRIDGE)continue;
-    const glint=ground(map,gx,gz-1)===WATER;
-    const m=tile===TRAIL?SOIL:LEAF;
-    const l=glint?14:r(5,12)+sin(gx*.4+gz*.25)*2;
-    const ch=glint?'=':m===SOIL?pick('+:=-_.'):pick('/\\i|v;.w');
-    put(u,v,gx+gz+deck,ch,l,m);
-    if(m===LEAF&&r()<.064/(detail*detail))stems.push({u,v,d:gx+gz+deck,l,flower:r()<.22});
-  }
-  // Wet edges are derived from the same world elevations as the cliffs.
-  for(let v=0;v<H;v++)for(let u=0;u<W;u++){
-    const i=v*W+u;
-    if(!wet[i])continue;
-    if(!wet[i-W]&&v>0||!wet[i+W]&&v<H-1||!wet[i-1]&&u>0||!wet[i+1]&&u<W-1){
-      cells[i]=style(pick('=~:.+'),r(9,14),FOAM);
+    depth[i]=x+z+deck;
+    if(tile===MEADOW){
+      // Two strips of grain give the approach a field before the tree line.
+      if(z>29.7&&z<38.8&&(x> -15&&x< -5||x>7&&x<16)){
+        const furrow=floor((x+17)*3)%3;
+        const ear=sin(8*z+3*x)>0;
+        cells[i]=style(furrow?pick(ear?'v!;Y':'|/,:'):'.',furrow?r(8,14):4,ear?GOLD:SOIL);
+        if(furrow&&r()<.032)stems.push({u,v,d:depth[i],l:11,grain:true});
+        continue;
+      }
+      const field=sin(x*.48+z*.13)+sin(z*.72+.5*sin(x*.32));
+      const bank=edge<28.48;
+      const shade=clamp(1-(edge-33)/28,.4,1);
+      const blade=bank?pick('+~=#'):pick(" .,v'/%iw;: .");
+      cells[i]=style(blade,bank?12:(r(6,12)+field*1.7)*shade,bank?RUNE:LEAF);
+      if(edge<38&&r()<.015)stems.push({u,v,d:depth[i],l:8,flower:r()<.18});
+    }else if(tile===TRAIL){
+      const seam=floor(x*2+floor(z*2)%2*.5)%3===0;
+      cells[i]=style(seam?pick('=+%#'):pick(':++_-=.'),r(10,15),edge>28?BARK:GOLD);
+    }else{
+      const green=edge>16||x< -9||x>10;
+      cells[i]=style(pick(green?' .;:,   ':'.  .:-_  '),r(4,8),green?LEAF:SLATE);
     }
   }
   function block(x,z,base,w,b,h,kind){
@@ -192,6 +169,15 @@ function world(map){
       const masonry=(a,k,u,v)=>{
         const col=floor(a*length*3.2),row=floor((1-k)*h*2.35);
         const tone=(side?6.6:12.3)+r(-1.6,1.6)-1.5*(1-k);
+        if(kind==='lamp')return style(pick('#M@'),15,GOLD);
+        if(kind==='produce')return style(pick('o@+'),13,GOLD);
+        if(kind==='well')return style('~',14,FOAM);
+        if(kind==='chapel'){
+          const span=abs((a*round(length/3))%1-.5);
+          if(span<.19&&k>.19&&k<.91-span*1.25)
+            return style(span<.027?'|':pick('#%+'),15,span<.027?BARK:GOLD);
+          return style(row%2?pick('::+%'):pick('=.-_'),tone+2,STONE);
+        }
         if(kind==='rock')return style(pick('|!:/\\#.%'),tone*.73+sin(col*.37)*2,SOIL);
         if(kind==='wood')return style(row%3===0?'=':pick('|#:'),tone,SOIL);
         if(kind==='gate'&&!side&&abs(a-.5)<.225&&k<.83-abs(a-.5)*1.3)
@@ -206,7 +192,7 @@ function world(map){
       };
       face(side?[q,base,f]:[l,base,f],side?[q,base,j]:[q,base,f],side?[q,top,f]:[l,top,f],masonry);
     }
-    face([l,top,j],[q,top,j],[l,top,f],(a,k)=>style(pick(kind==='wood'?'_-|=':'%#+:-'),r(10,15),kind==='wood'?SOIL:STONE),false,false);
+    face([l,top,j],[q,top,j],[l,top,f],(a,k)=>style(pick(kind==='wood'?'#-||=':kind==='well'?'~~=_':'%#+:-'),r(10,15),kind==='wood'?BARK:kind==='well'?FOAM:kind==='produce'||kind==='lamp'?GOLD:STONE),false,false);
   }
   function roof(x,z,y,w,b,h,gable){
     const l=x-w/2,q=x+w/2,j=z-b/2,f=z+b/2;
@@ -224,11 +210,15 @@ function world(map){
     const rows=round(h*2.4*detail);
     const sway=!far||rows>11*detail;
     if(sway)crowns.push([round(u),round(v-rows),d+rows/(2.4*detail)+.25,rows,far?SLATE:LEAF]);
-    for(let i=sway?3:0;i<rows;i++){
-      const w=floor(i*.39*(.59+.42*((i%5)/4)));
+    for(let i=sway?3:0;i<rows-2;i++){
+      const branch=(i%8)/7;
+      const w=floor((i+2)*.51*(.65+.35*branch));
       for(let j=-w;j<=w;j++){
         const rim=abs(j)===w;
-        put(u+j,v-rows+i,d+(rows-i)/(2.4*detail)+.25,j===0?'|':rim?(j<0?'/':'\\'):pick('v/:i\\'),rim&&j<0?(far?11:13):r(3,7),far?SLATE:LEAF);
+        const ink=far?SLATE:LEAF;
+        const shade=(far?.73:1)*(j<0?10:5.5)+3*branch;
+        const ch=rim?(j<0?'/':'\\'):j===0?'|':pick(j<0?'/+v^*':'v:;./');
+        put(u+j,v-rows+i,d+(rows-i)/(2.4*detail)+.25,ch,shade+r(-2,1.5),ink);
       }
     }
     put(u,v,d+.1,'|',9,BARK);
@@ -240,85 +230,102 @@ function world(map){
     const peak=base+h+top+.05;
     if(flag){
       const [u,v,d]=worldPoint(x,peak,z);
-      const n=min(8*detail,max(4*detail,round(v)-4*detail));
+      const n=min(6*detail,max(3*detail,round(v)-4*detail));
       for(let k=0;k<=n;k++)put(u,v-k,d+k/(2*V)+.25,'|',15,ICE);
       flags.push({u:round(u),v:round(v)-n,d:d+n/(2*V)+.25});
     }
     light(x,base+h*.7,z+w/2,5,.25);
   }
-  for(const p of map.woods)pine(p.x,p.z,p.base,p.h,true);
-  // Outer settlements, stepped masonry and a traversable raised causeway.
-  for(const {x,z,base} of map.islands){
-    block(x,z,-.2,13,12,base+.2,'rock');
-    if(type===3)spires.push(worldPoint(x,base,z));
-
-    // Keep trees behind the houses and away from their foundations.
-    for(let i=0;i<5;i++){
-      const tx=x+r(-6,-4.75),tz=z+r(-5,4);
-      pine(tx,tz,base,r(3,8));
-    }
-    if(type===2&&x>0)tower(x+4,z+3,base,3.8,6,5,true);
-  }
-  for(const p of map.features)pine(p.x,p.z,deck,p.h);
-  if(type===2){
-    for(let i=-42;i<=42;i+=7){
-      block(i,-17,0,2,3,7,'rampart');
-      block(i,-17,7,7,3,1.4,'rampart');
-      if(i===21||i===35)tower(i,-17,8.4,3.4,3.1,3.6);
+  for(const p of map.woods)pine(p.x,p.z,deck,p.h,p.far);
+  // Raised curtain wall and parapet. The only interruption faces the bridge.
+  function wall(x,z,n,alongX){
+    const w=alongX?n:1.35,b=alongX?1.35:n;
+    block(x,z,deck,w,b,2.95,'rampart');
+    block(x,z,deck+2.6,w+.24,b+.24,.44,'rampart');
+    for(let i=1;i<n;i+=2){
+      const t=i-n/2;
+      block(x+(alongX?t:0),z+(alongX?0:t),deck+3.04,alongX?1.05:1.3,alongX?1.3:1.05,.88,'rampart');
     }
   }
-  // Two cascades descend from the rim to the lake, following the bank.
-  const falls=[];
-  for(const x of [-23,21]){
-    let z=-22;
-    while(z> -58&&heightAt(x,z)<2)z--;
-    const h=heightAt(x,z);
-    if(h>=2){
-      const [u,v,d]=worldPoint(x,h,z);
-      falls.push([u,v,d,h]);
-      for(let j=0;j<h*2.4*detail+2;j++)for(let i=-3*detail;i<=3*detail;i++)
-        put(u+i,v+j,d-j/(2.4*detail)+.6,pick('!|l:.'),r(7,13),FOAM);
-    }
-  }
-  block(0,-9,0,31,30,2,'rock');
-  block(0,-9,2,30,29,.45,'rampart');
+  block(0,0,-.1,42,42,2.08,'rock');
+  wall(0,-20,40,true);
   for(const s of [-1,1]){
-    block(s*14,-9,2.45,1.3,28,2.8,'rampart');
-    block(s*9,4.7,2.45,11,1.35,2.8,'rampart');
-    for(let j=0;j<5;j++)block(s*(5+2*j),4.7,5.25,1,1.35,.8,'rampart');
-    for(let j=0;j<12;j++)block(s*14,3-j*2.15,5.25,1.3,1,.75,'rampart');
-    tower(s*13.4,4,2.45,4.2,r(5.2,7.3),4.6,true);
-    tower(s*13,-20,2.45,4.5,6.8,5.2);
+    wall(s*20,0,40,false);
+    wall(s*11.4,20,17.2,true);
+    tower(s*20,20,deck,3.8,5.3,3.9,true);
+    tower(s*20,-20,deck,3.8,5.3,3.9,s===1);
+    tower(s*4.25,20,deck,3.55,5.2,3.6);
+    tower(s*20,-6,deck,3.25,4,3);
   }
-    if(type===0){
-      block(0,-9,2.45,14,13,6,'tower');
-      tower(0,-12,8.45,7.2,7.3,6.7,true);
-      for(const s of [-1,1])tower(s*6.7,-6,2.45,5.3,r(9,12),6);
-      tower(0,-3.3,2.45,6.1,7.4,5.6);
-    }else if(type===1){
-      for(const s of [-1,1])tower(s*8,-11,2.45,7.5,10.6,5.6,true);
-      block(0,-11,10,10,3,2.7,'tower');
-      block(0,-3,2.45,7,5,4,'gate');
-    }else if(type===2){
-      tower(-6,-9,2.45,8.4,10,6.5,true);
-      for(let j=0;j<3;j++)tower(5,-4-j*6,2.45,4.5,6+j*2.5,4);
-    }else{
-      for(const s of [-1,1]){
-        block(s*7,-10,7,8,8,1.8,'rock');
-        spires.push(worldPoint(s*7,7,-10));
-        tower(s*7,-10,8.8,5,6,6,true);
-      }
-      tower(0,-3,2.45,5,4.7,4.3);
-    }
-  block(0,4.2,2,7.5,3.6,5.7,'gate');
-  roof(0,4.2,7.7,8.3,4.4,3.6,true);
-  light(0,4.1,6.2,7,.82);
-  block(0,17,1.27,5,22,.73,'wood');
-  for(let z=7;z<=27;z+=4)for(const s of [-1,1]){
-    const x=s*2.35;
-    block(x,z,0,.52,.52,3.45,'wood');
-    light(x,3.6,z,3.4,.63);
-    put(...worldPoint(x,3.6,z),'*',15,GOLD);
+  block(0,20,deck+3.65,5.6,2.65,1.3,'rampart');
+  roof(0,20,deck+4.95,6.1,3.3,1.7,false);
+  for(let i=-6;i<=6;i++){
+    const rise=sqrt(1-(i/6)**2);
+    block(i*.4,20,deck+2.4+rise*1.16,.41,2.6,1.28-rise*1.16,'rampart');
+  }
+  // Great hall, two flanking turrets and a tall central keep.
+  block(-7,-8,deck,12,10,7.3,'tower');
+  block(-7,-8,9.3,12.6,10.6,.64,'rampart');
+  roof(-7,-8,9.94,13,11,4,false);
+  tower(-7,-9,10,5.8,5,5.4,true);
+  tower(-12.4,-12,deck,3.6,8.5,4.2);
+  tower(-1.6,-12,deck,3.6,9,4.6);
+  for(const x of [-12.2,-1.8])tower(x,-3.65,deck,3.8,8.45,5.1,x===-12.2);
+  block(-7,-2.8,deck,4.1,1.9,4.8,'gate');
+  roof(-7,-2.8,6.8,4.75,2.5,2.25,true);
+  for(const x of [-10.2,-3.8]){
+    face([x-.52,6,-2.94],[x+.52,6,-2.94],[x-.52,9.3,-2.94],
+      (a,k)=>style(abs(a-.5)<.1||abs(k-.65)<.07?'+':'#',14,abs(a-.5)<.1||abs(k-.65)<.07?GOLD:FLAG));
+  }
+  // Chapel nave, buttresses, tall lancets, belfry and gilded cross.
+  block(9,-12,deck,6.4,9,5.6,'chapel');
+  roof(9,-12,7.6,7.1,9.7,4.5,true);
+  for(const z of [-16,-13,-10,-8])block(12.32,z,deck,.56,.58,5.5,'rampart');
+  block(8,-7.55,deck,3.45,3.55,4.15,'gate');
+  block(8,-7.55,6.15,3.45,3.55,5.7,'chapel');
+  block(8,-7.55,11.85,3.95,4,.45,'rampart');
+  roof(8,-7.55,12.3,4.3,4.3,5.65,false);
+  const [cu,cv,cd]=worldPoint(8,17.95,-7.55);
+  for(let i=-1;i<=1;i++)for(let j=0;j<15;j++)put(cu+i,cv-j,cd+j/(2*V)+.2,'#',15,GOLD);
+  for(let i=-1;i<=0;i++)for(let j=-7;j<=7;j++)put(cu+j,cv-10+i,cd+2.4,'#',15,GOLD);
+  put(cu,cv-10,cd+2.5,'+',15,ICE);
+  light(8,20,-7.55,4,.48);
+  // Market stalls on the central square. Striped canvas, poles and crates.
+  function stall(x,z,ink){
+    for(const a of [-1,1])for(const b of [-1,1])block(x+a*1.62,z+b,deck,.14,.14,2.5,'wood');
+    block(x,z+.6,deck,3.5,1.1,.9,'wood');
+    const stripe=(a,k)=>style(k<.1?'=':pick('/#%X'),r(11,15),floor(a*7)%2?ICE:ink);
+    face([x-2,4.25,z+1.55],[x+2,4.25,z+1.55],[x-2,5.5,z],stripe);
+    face([x+2,4.25,z+1.55],[x+2,4.25,z-1.55],[x+2,5.5,z],
+      (a,k)=>style(pick('=:#'),9,ink),true);
+    face([x-2,3.85,z+1.55],[x+2,3.85,z+1.55],[x-2,4.25,z+1.55],stripe);
+    for(let i=-2;i<=2;i++)block(x+i*.62,z+.86,2.9,.54,.52,r(.26,.65),'produce');
+    light(x,3.4,z+1.25,3,.62);
+  }
+  stall(-2,-2.9,FLAG);stall(3.35,-2.9,LEAF);stall(3.35,1.8,FLAG);
+  block(-1.9,1.75,deck,2.5,2.4,.42,'rampart');
+  block(-1.9,1.75,2.42,1.9,1.8,.4,'well');
+  // Timber crossing, ropes and lamps from the outer path to the keep.
+  block(0,24,1.32,4.3,8.4,.68,'wood');
+  face([-2.15,deck+.01,28.2],[2.15,deck+.01,28.2],[-2.15,deck+.01,19.8],
+    (a,k)=>style(floor(k*25)%3?'#':'=',r(10,15),a<.09||a>.91?GOLD:BARK));
+  function lamp(x,z){
+    block(x,z,deck,.22,.22,2.45,'wood');
+    block(x,z,deck+2.45,.52,.52,.85,'lamp');
+    roof(x,z,deck+3.3,.88,.88,.5,false);
+    light(x,deck+2.84,z,4.25,.78);
+  }
+  for(const side of [-1,1]){
+    const x=side*2.08;
+    block(x,24.8,deck+.85,.16,7.45,.17,'wood');
+    for(const z of [21.6,24.7,28.2])block(x,z,.1,.38,.38,3,'wood');
+    for(const z of [22,28.2])lamp(x,z);
+  }
+  for(const [x,z] of [[-8.6,0],[-5.4,0],[-11.25,3.45],[-2,6.9],[2,13],[6.35,3.4],[9.6,-4.1],[12,3.6],[-11,16.3],[11.3,16.3],[2.5,33],[-1.8,32]])lamp(x,z);
+
+  for(const [x,z] of [[-13,30],[-5,30],[7,30],[16,30]]){
+    for(let i=0;i<4;i++)block(x,z+2*i,deck,.22,.22,1,'wood');
+    block(x,z+3,deck+.48,.15,6,.22,'wood');
   }
   const houses=placeHouses(map,{cells,depth,wet,chimneys,lights});
   // Fragment the inverted surface normals into horizontal glints.
@@ -334,7 +341,7 @@ function world(map){
   }
   for(let i=0;i<53;i++)embers.push([r(32*detail,W-32*detail),r(40*detail,134*detail),r(0,TAU)]);
   const wells=[];
-  for(const [x,y] of [[109,78],[340,120],[447,102]]){
+  for(const [x,y] of [[109,66],[333,111],[187,124]]){
     let best=Infinity,point;
     for(const [u,v] of spray){
       const dist=hypot((u-x*detail)*cell,v-y*detail);
@@ -342,5 +349,5 @@ function world(map){
     }
     if(point)wells.push(point);
   }
-  return {seed,type,houses,cells,wet,depth,wells,falls,crowns,chimneys,flags,lights,stems,spray,embers,spires};
+  return {seed,houses,cells,wet,depth,wells,crowns,chimneys,flags,lights,stems,spray,embers};
 }

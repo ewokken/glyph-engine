@@ -42,3 +42,13 @@ test('Reject invalid assets before replacing the current house',()=>{
     assert.equal(run('current'),before);
   }
 });
+test('Moonrise assigns blue roofs and warm windows, and respects zero brightness',()=>{
+  const ctx=vm.createContext({});
+  for(const name of ['world/landscape','world/renderer','world/transfer']){
+    vm.runInContext(fs.readFileSync(path.join(__dirname,'..','src',name+'.js'),'utf8'),ctx);
+  }
+  const channel=part=>ctx.moonlight(part,'#808080').match(/\d+/g).map(Number);
+  const [red,,blue]=channel('roof'),[amber,,cool]=channel('windows');
+  assert.ok(blue>red&&amber>cool);
+  assert.equal(ctx.moonlight('windows','#000000'),'#000000');
+});

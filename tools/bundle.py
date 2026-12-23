@@ -16,7 +16,7 @@ def bundle(page):
     html, count = CSS.subn(lambda m: "<style>\n" + read(m[1]) + "</style>", html)
     scripts = []
     for module_id, path in SCRIPT.findall(html):
-        # The world worker reads these elements when no external URL exists.
+        # Preserve source order and the same component ids on both routes.
         module_id = module_id or Path(path).stem + "-module"
         attr = f' id="{module_id}"' if module_id else ""
         scripts.append(f"<script{attr}>\n{read(path)}</script>\n")

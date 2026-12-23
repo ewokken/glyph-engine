@@ -1,17 +1,12 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const view=$('view'), screenCtx=view.getContext('2d',{alpha:false});
-let seed=Number(new URL(location.href).searchParams.get('seed'));
-if(!Number.isInteger(seed)||seed<1||seed>999999)seed=7319;
+const seed=SCENE_SEED;
 let time=0,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 let zoom=1,panX=0,panY=0,busy=false,drag=null,scene,camera,last=0;
 let map,actors,weather=0;
-let dirty=false,settleTimer;
-function cameraChanged(){
-  refineAfter=performance.now()+140;dirty=true;
-  clearTimeout(settleTimer);
-  settleTimer=setTimeout(()=>{dirty=true},165);
-}
+let dirty=false;
+function cameraChanged(){dirty=true}
 function changeWeather(){
   if(busy)return;
   weather=(weather+1)%climates.length;
@@ -35,14 +30,10 @@ function toast(message){
   $('notice').textContent=message;$('notice').hidden=false;
   toastTimer=setTimeout(()=>$('notice').hidden=true,3000);
 }
-function setup(built){
-  map=built?.map||geography(seed);actors=population(map);
-  scene=built?.scene||world(map);
-  if(built)layers.set(scene,{base:built.image});
-  $('num').textContent=String(seed).padStart(4,'0');
-  $('district').textContent=districts[map.type];
+function setup(){
+  map=geography();actors=population(map);scene=world(map);
   choices=scene.houses.slots.filter(slot=>slot.runs.reduce((n,r)=>n+r[2],0)>180);
-  selected=choices.find(slot=>slot.id==='island-2-b')||choices[0];
+  selected=choices.find(slot=>slot.id==='mill')||choices[0];
   target.replaceChildren(...choices.map(slot=>new Option(map.buildings[slot.id].name,slot.id)));
   hovered=null;
   updateTarget();
@@ -68,7 +59,10 @@ function mark(){
   $('target-name').textContent=map.buildings[slot.id].name;
 }
 function draw(){
-  camera=renderWorld(screenCtx,time);mark();
+  const previous=camera;
+  camera=renderWorld(screenCtx,time);
+  if(previous&&camera.ox===previous.ox&&camera.oy===previous.oy&&camera.sx===previous.sx&&camera.w===previous.w&&camera.h===previous.h)return;
+  mark();
   $('fit').textContent=round(zoom*100)+'%';
 }
 function resize(){
@@ -85,13 +79,14 @@ function focusHouse(){
   cameraChanged();
 }
 function editHouse(slot){
-  if(generating||busy)return;
+  if(busy)return;
   if(studio.hidden)overview={zoom,panX,panY};
+  $('destination').disabled=true;
   selected=slot;
   studio.hidden=false;
   $('open').setAttribute('aria-expanded','true');
   $('open').lastChild.textContent='К сцене';
-  updateTarget();focusHouse();resize();render();
+  updateTarget();focusHouse();resize();mark();render();
 }
 function enlarge(value){
   $('viewport').classList.toggle('big',value);
@@ -102,6 +97,7 @@ function enlarge(value){
 function closeStudio(){
   if(studio.hidden)return;
   enlarge(false);studio.hidden=true;
+  $('destination').disabled=false;
   $('open').setAttribute('aria-expanded','false');
   $('open').lastChild.textContent='Изменить дом';
   ({zoom,panX,panY}=overview);
@@ -113,7 +109,7 @@ $('enlarge').onclick=()=>enlarge(!$('viewport').classList.contains('big'));
 $('locate').onclick=focusHouse;
 target.onchange=()=>editHouse(choices.find(h=>h.id===target.value));
 function changeHouse(action){
-  if(busy||generating)return;
+  if(busy)return;
   const h=map.buildings[selected.id];
   if(action==='undo'){
     if(!Object.hasOwn(h,'previous'))return;
@@ -147,13 +143,15 @@ function track(e){
   const r=view.getBoundingClientRect();
   pointer={x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};
   const p=cursorPoint(),hit=p&&houseAt(scene.houses,p.u+.5,p.v+.5);
-  hovered=choices.includes(hit)?hit:null;
+  const next=choices.includes(hit)?hit:null;
+  if(next===hovered&&view.style.cursor===(drag?.pan?'grabbing':hovered?'pointer':'grab'))return;
+  hovered=next;
   view.style.cursor=drag?.pan?'grabbing':hovered?'pointer':'grab';
   mark();
 }
 function worldTick(now){
-  if(!busy&&(now-last>=30||dirty)){
-    const dt=clamp((now-last)/1000,0,.16);
+  if(!busy&&(now-last>=16||dirty)){
+    const dt=last?clamp((now-last)/1000,0,.16):0;
     last=now;
     if(playing){
       time+=dt;
@@ -172,63 +170,20 @@ function statusUI(){
   $('pause').textContent=playing?'Ⅱ':'▶';
   $('pause').setAttribute('aria-label',playing?'Приостановить сцену':'Запустить сцену');
 }
-// Offload generation and the overview to a worker when supported.
-let generating=false;
-function prepareSeed(value){
-  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return Promise.resolve(null);
-  return new Promise(resolve=>{
-    const source=['geometry','objects','landscape','houses','renderer'].map(name=>{
-      const module=$(name+'-module');
-      return module.src?'importScripts('+JSON.stringify(module.src)+');':module.textContent;
-    }).join('\n')+`
-      self.onmessage=({data})=>{
-        const map=geography(data),scene=world(map);
-        const image=texture(scene).base.transferToImageBitmap();
-        self.postMessage({scene,map,image},[image]);
-      };
-    `;
-    const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
-    let worker,timer;
-    const finish=out=>{
-      clearTimeout(timer);worker?.terminate();URL.revokeObjectURL(url);resolve(out);
-    };
-    try{
-      worker=new Worker(url);
-      timer=setTimeout(()=>finish(null),8000);
-      worker.onerror=e=>{e.preventDefault();finish(null)};
-      worker.onmessage=e=>finish(e.data);
-      worker.postMessage(value);
-    }catch{finish(null)}
-  });
-}
-
-async function next(){
-  if(busy||generating)return;
-  if(Object.values(map.buildings).some(h=>h.asset)&&!confirm('На новой карте дома вернутся к исходному виду. Создать карту?'))return;
-  generating=true;$('next').disabled=true;$('num').textContent='····';
-  const type=(indexOfSeed(seed)+1)%4;
-  const value=1000+floor(Math.random()*2250)*4+(type+3)%4;
-  try{
-    const built=await prepareSeed(value).catch(()=>null);
-    layers.get(scene)?.base.close?.();
-    drag=null;pointer=null;time=0;zoom=1;panX=panY=0;seed=value;
-    overview={zoom,panX,panY};setup(built);
-    if(!studio.hidden)focusHouse();
-    const url=new URL(location.href);url.searchParams.set('seed',seed);
-    if(location.protocol!=='file:')history.replaceState(null,'',url);
-    draw();
-  }finally{
-    generating=false;$('next').disabled=false;
-  }
-}
-$('next').onclick=next;
+$('destination').onchange=()=>{
+  const id=$('destination').value;
+  if(!id){fit();return}
+  const [u,v]=worldPoint(...map.landmarks[id]);
+  zoom=id==='keep'?1.9:2.55;panX=u-C;panY=v-H/2;
+  cameraChanged();
+};
 $('pause').onclick=()=>{playing=!playing;statusUI()};
 function clean(){
   $('show').hidden=!document.body.classList.toggle('clean');
   $('exports').hidden=true;$('save').setAttribute('aria-expanded','false');
 }
 $('hide').onclick=$('show').onclick=clean;
-function fit(){zoom=1;panX=panY=0;cameraChanged()}
+function fit(){$('destination').value='';zoom=1;panX=panY=0;cameraChanged()}
 function zoomAt(factor,u=.5,v=.5){
   const {w,h,sx,sy,ox,oy}=cameraFor(screenCtx),x=u*w,y=v*h;
   const next=clamp(zoom*factor,1,7);
@@ -271,7 +226,7 @@ view.onpointerup=e=>{
   const click=!drag.pan;
   drag=null;track(e);
   if(click&&hovered&&$('show').hidden)editHouse(hovered);
-  if(!click)cameraChanged();
+  if(!click){view.style.cursor=hovered?'pointer':'grab';cameraChanged()}
 };
 function leave(){pointer=null;hovered=null;mark()}
 view.onpointerleave=leave;
@@ -288,7 +243,7 @@ window.onkeydown=e=>{
     return;
   }
   if(e.target.matches('input,select,textarea,summary')||e.code==='Space'&&e.target.matches('button'))return;
-  const id=({Space:'pause',KeyP:'weather',KeyH:'hide',KeyN:'next'})[e.code];
+  const id=({Space:'pause',KeyP:'weather',KeyH:'hide'})[e.code];
   if(id){e.preventDefault();$(id).click()}
 };
 setup();resize();statusUI();

@@ -8,11 +8,8 @@ function placeHouses(map,{cells,depth,wet,chimneys,lights}){
   const {left,right,top,bottom}=model.bounds;
   const k=houseScale*U*Math.SQRT2;
   const owner=new Uint8Array(W*H),slots=[];
-  const palette={roof:ROOF,walls:STONE,frame:BARK,windows:GOLD,door:BARK,foundation:SLATE,chimney:STONE};
-  const chars={roof:'x/#+=',walls:':++#%',frame:'|##',windows:'##',door:'||',foundation:'%%#',chimney:'%#'};
   for(const {id,x,z,baseY} of Object.values(map.buildings)){
     const [u,v,d]=worldPoint(x,baseY,z);
-    const rand=randomStream(map.seed+round(u*100));
     const slot={id,u,v,k,runs:[],left:u+left*k,right:u+right*k,top:v+top*k*cell,bottom:v+bottom*k*cell};
     slots.push(slot);
     for(let row=max(0,Math.ceil(slot.top));row<=min(H-1,slot.bottom);row++){
@@ -23,8 +20,7 @@ function placeHouses(map,{cells,depth,wet,chimneys,lights}){
         const i=row*W+col,distance=d+lineValue(f.depth,a,b)*houseScale*sqrt(3);
         if(depth[i]>distance+.0001)continue;
         owner[i]=slots.length;depth[i]=distance;wet[i]=0;
-        const set=chars[f.part],shade=f.part==='windows'?15:(f.tone==='side'?7:13)+rand(-1.6,1.6);
-        cells[i]=style(set[floor(rand()*set.length)],shade,palette[f.part]);
+        cells[i]=0; // Painted from the same material layer as Studio.
       }
     }
     chimneys.push(worldPoint(x+.845*houseScale,baseY+4.49*houseScale,z-.585*houseScale));

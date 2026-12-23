@@ -5,8 +5,8 @@ const {runInNewContext}=require('node:vm');
 const assert=require('node:assert/strict');
 const sources=['studio/geometry','studio/objects','world/landscape','world/houses','world/actors','world/renderer']
   .map(x=>readFileSync(join(__dirname,'..','src',x+'.js'),'utf8')).join('\n');
-const model=runInNewContext(sources+'\n({geography,ground,population,advance,world,MEADOW,deck,gust,windPhase,homeZ,worldPoint,onPlane,banners,W,H,houseAt})');
-const {geography,ground,population,advance,world,MEADOW,deck,gust,windPhase,homeZ,worldPoint,onPlane,banners,W,H,houseAt}=model;
+const model=runInNewContext(sources+'\n({geography,ground,population,advance,world,TRAIL,BRIDGE,WATER,MEADOW,deck,gust,windPhase,homeZ,worldPoint,onPlane,banners,W,H,houseAt})');
+const {geography,ground,population,advance,world,TRAIL,BRIDGE,WATER,MEADOW,deck,gust,windPhase,homeZ,worldPoint,onPlane,banners,W,H,houseAt}=model;
 assert.equal(W,1008);assert.equal(H,312);
 for(let t=0;t<7200;t+=.37){
   const vel=(windPhase(t+.001)-windPhase(t))/.001;
@@ -17,7 +17,7 @@ for(let t=0;t<7200;t+=.37){
   const [u,v]=worldPoint(-5,deck+.2,34);
   for(let i=0;i<20;i++)advance(m,a,{u,v:v-4},1/60,0,i/60);
   assert.ok(a.rabbits[0].x< -8);
-  const [x,y]=worldPoint(0,deck+.2,homeZ);
+  const [x,y]=worldPoint(a.hero.x,deck+.2,homeZ);
   for(let i=0;i<60;i++)advance(m,a,{u:x+14,v:y-20},1/60,0,i/60);
   assert.ok(a.lantern>.9);
 }
@@ -27,11 +27,12 @@ for(const [x,y,z] of [[5,2,-7],[10,12,34],[-12.5,8,7]]){
   const [u1,v1,d1]=worldPoint(x+1,y+1,z+1);
   assert.ok(Math.hypot(u-u1,v-v1)<1e-8&&d1>d);
 }
-for(const seed of [7319,7320,7321,7322]){
+{
+  const seed=7320;
   const m=geography(seed),copy=structuredClone(m);
   const h=copy.buildings['cottage-west'];
   assert.equal(h.type,'House_01');
-  assert.equal(h.x,-8.2);
+  assert.equal(h.x,-14);
   assert.deepEqual(m.buildings,geography(seed).buildings);
   h.x+=1;
   const before=world(m),after=world(copy);
@@ -39,7 +40,8 @@ for(const seed of [7319,7320,7321,7322]){
   assert.deepEqual(before.chimneys.slice(1),after.chimneys.slice(1));
   assert.notDeepEqual(before.chimneys[0],after.chimneys[0]);
   const {houses}=before;
-  assert.ok(houses.slots.find(s=>s.id==='island-2-b').runs.length>10);
+  assert.equal(houses.slots.length,6);
+  assert.ok(houses.slots.every(s=>s.runs.length>10));
   let count=0;
   for(const slot of houses.slots)for(const [u,v,n] of slot.runs){
     for(let x=u;x<u+n;x++){
@@ -52,25 +54,48 @@ for(const seed of [7319,7320,7321,7322]){
   assert.equal(houseAt(houses,-1,H),null);
 }
 console.log('PASS model identity, depth masks, selection and chimney placement.');
-for(const seed of [7864,6329,...Array.from({length:100},(_,i)=>7300+i)]){
-  const map=geography(seed),actors=population(map);
-  const {hero,rabbits}=actors;
-  for(let i=0;i<1200;i++){
-    const weather=seed%4;
-    advance(map,actors,null,1/60,weather,i/60);
-    assert.ok(ground(map,hero.x,hero.z)>=MEADOW,'hero left path '+seed);
-    assert.equal(hero.z,homeZ);
-    assert.equal(hero.x,0);
-    for(const a of rabbits)assert.equal(ground(map,a.x,a.z),MEADOW,'hare left meadow '+seed);
+const map=geography();
+assert.deepEqual(geography(7320),geography(1234));
+for(let t=-25;t<=25;t+=.25){
+  for(const [x,z] of [[t,-25],[-25,t],[25,t],[t,25]]){
+    assert.equal(ground(map,x,z),z===25&&Math.abs(x)<=2.15?BRIDGE:WATER);
   }
-  if(seed%4===1)assert.ok(rabbits.every(a=>Math.hypot(a.shelter[0]-a.x,a.shelter[1]-a.z)<.25));
-  if(seed%4===3)assert.ok(rabbits.every(a=>a.lift>1));
-  if(seed<7304||seed===7864){
+}
+// Flood the walkable graph from the field entrance to all doors.
+const found=new Set(),queue=[[0,31]];
+while(queue.length){
+  const [x,z]=queue.pop(),key=x+','+z;
+  if(found.has(key)||![TRAIL,BRIDGE].includes(ground(map,x,z)))continue;
+  found.add(key);
+  queue.push([x-1,z],[x+1,z],[x,z-1],[x,z+1]);
+}
+for(const {x,z} of Object.values(map.buildings))assert.ok(found.has(x+','+(z+2)));
+for(const entrance of ['-7,0','8,-5','1,0','5,40'])assert.ok(found.has(entrance),entrance);
+for(let weather=0;weather<4;weather++){
+  const actors=population(map);
+  const {hero,rabbits,residents}=actors;
+  assert.equal(new Set(residents.map(a=>a.ink)).size,8);
+  let onBridge=false;
+  for(let i=0;i<3600;i++){
+    advance(map,actors,null,1/60,weather,i/60);
+    assert.equal(hero.z,homeZ);assert.equal(hero.x,-2.7);
+    for(const a of rabbits)assert.equal(ground(map,a.x,a.z),MEADOW);
+    for(const a of residents){
+      const tile=ground(map,a.x,a.z);
+      assert.ok(tile===TRAIL||tile===BRIDGE,JSON.stringify(a));
+      if(tile===BRIDGE)onBridge=true;
+    }
+  }
+  assert.ok(onBridge);
+  if(weather===1)assert.ok(rabbits.every(a=>Math.hypot(a.shelter[0]-a.x,a.shelter[1]-a.z)<.25));
+  if(weather===3)assert.ok(rabbits.every(a=>a.lift>1));
+}
+{
     const scene=world(map);
     assert.ok(scene.depth.every(n=>n> -999&&Number.isFinite(n)));
     assert.ok(scene.wells.length===3&&scene.wells.every(([u,v])=>scene.wet[u+v*W]));
-    assert.ok(scene.crowns.length>0&&map.heights.some(Boolean));
-    assert.deepEqual(scene.cells,world(geography(seed)).cells);
+    assert.ok(scene.crowns.length>0&&map.woods.length>100);
+    assert.deepEqual(scene.cells,world(geography()).cells);
     for(const p of scene.cells)if(p)assert.match(String.fromCharCode(p&255),/^[ -~]$/);
     for(const flag of scene.flags){
       assert.ok(flag.v>=1);
@@ -83,6 +108,5 @@ for(const seed of [7864,6329,...Array.from({length:100},(_,i)=>7300+i)]){
       }
       banners({visible:()=>false,cloth:()=>assert.fail('depth ignored')},subset,0,0);
     }
-  }
 }
-console.log('PASS 102 maps, 20 s each. Pointer, wind, fixed hero. Projection, depth, shelter, lift, deterministic worlds and flags verified.');
+console.log('PASS one fortress, moat, six houses, connected routes, eight residents, 60s in each weather, depth and flags.');

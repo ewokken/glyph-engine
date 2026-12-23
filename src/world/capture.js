@@ -126,7 +126,7 @@ $('png').onclick=()=>{
   view.toBlob(b=>download(b,'png'));
 };
 async function capture(){
-  if(busy||generating)return;
+  if(busy)return;
   toggleMenu(false);busy=true;
   const before={actors},point=cursorPoint();
   const fps=12,frames=5*fps;

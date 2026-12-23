@@ -10,6 +10,14 @@ const DEFAULTS = {
 };
 
 const settings = { ...DEFAULTS };
+let scenePalette = true;
+const paletteButton = document.getElementById("palette");
+paletteButton.onclick = () => {
+  scenePalette = !scenePalette;
+  paletteButton.textContent = scenePalette ? "Цвет сцены" : "Градации серого";
+  paletteButton.setAttribute("aria-pressed", String(scenePalette));
+  render();
+};
 const fontSize = 13;
 const referenceHeight = 500;
 const sceneFill = 0.84;
@@ -69,13 +77,20 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
     const centerX = x + glyph.dx * columnStep;
     const centerY = y + glyph.dy * rowStep;
     context.fillStyle = tint ? tint(style.part, glyph.color) : glyph.color;
+    if (tint) {
+      // Fine strokes must survive downsampling, especially the linear set.
+      context.strokeStyle = context.fillStyle;
+      context.lineWidth = style.part === "windows" ? 1.65 : 0.85;
+    }
     if (glyph.rotation === 0 && glyph.scale === 1) {
+      if (tint) context.strokeText(glyph.text, centerX, centerY + baselineOffset);
       context.fillText(glyph.text, centerX, centerY + baselineOffset);
     } else {
       context.save();
       context.translate(centerX, centerY);
       context.rotate(glyph.rotation);
       context.scale(glyph.scale, glyph.scale);
+      if (tint) context.strokeText(glyph.text, 0, baselineOffset);
       context.fillText(glyph.text, 0, baselineOffset);
       context.restore();
     }
@@ -205,7 +220,8 @@ function drawScene(width, height) {
   context.textBaseline = "alphabetic";
 
   const metrics = measureGrid(context);
-  return objectPainter(context, { settings, partsState, motion })(scene, scale, metrics);
+  const tint = settings.object === "House_01" && scenePalette ? moonlight : null;
+  return objectPainter(context, { settings, partsState, motion }, tint)(scene, scale, metrics);
 }
 
 // Controls — управление
@@ -350,6 +366,7 @@ document.getElementById("reset-material").addEventListener("click", () => {
 });
 
 function syncControls() {
+  paletteButton.hidden = settings.object !== "House_01";
   document.getElementById("apply").disabled = settings.object !== "House_01";
   document.getElementById("cube-note").hidden = settings.object === "House_01";
   canvas.setAttribute("aria-label", `Isometric ASCII rendering of ${settings.object}`);

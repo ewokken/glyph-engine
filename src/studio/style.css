@@ -50,3 +50,8 @@ summary{cursor:pointer}
  .row+.row{margin:0}
  #viewport:not(.big){height:14vh}
 }
+
+#palette{position:absolute;left:9px;top:9px;font-size:12px}
+#studio #palette{min-height:26px}
+#viewport{background:#040812}
+@media(max-width:720px){#destination{max-width:118px}#palette{font-size:10px}}

@@ -1,19 +1,73 @@
 "use strict";
 // Entity positions are map X/Z, independent of resolution, camera and weather.
 const climates=['Ясно','Дождь','Ветер','Обратный дождь'];
+// Each route is a walk along connected segments of the town street graph.
+const routes=[
+  [[-7,0],[-7,5],[0,5],[0,31]],
+  [[8,-5.5],[8,5],[0,5],[0,15],[7,15],[7,14]],
+  [[-14,1.4],[-14,5],[-10,5],[-10,15],[-14,15],[-14,11.4]],
+  [[14,.4],[14,5],[10,5],[10,15],[14,15],[14,9.4]],
+  [[-6,13.3],[-6,15],[0,15],[0,5],[8,5]],
+  [[-14,5],[14,5]],
+  [[0,31],[0,5],[-10,5],[-10,15],[10,15]],
+  [[0,17],[0,32],[5,40.333]]
+];
+function walkers(){
+  return routes.map((path,i)=>({
+    path,x:path[0][0],z:path[0][1],to:1,dir:1,step:0,
+    ink:[FLAG,ICE,LEAF,GOLD,MAGIC,SLATE,BARK,RUNE][i],
+    costume:i%4,speed:1.55+i%3*.55
+  }));
+}
+function walk(a,distance){
+  a.step+=distance*5.7;
+  while(distance>0){
+    const [x,z]=a.path[a.to],dx=x-a.x,dz=z-a.z,len=hypot(dx,dz);
+    if(len>distance){a.x+=dx*distance/len;a.z+=dz*distance/len;return}
+    a.x=x;a.z=z;distance-=len;
+    if(a.to===0||a.to===a.path.length-1)a.dir*=-1;
+    a.to+=a.dir;
+  }
+}
+function townsfolk(pen,a){
+  const [u,v,d]=worldPoint(a.x,deck+.1,a.z);
+  const stride=sin(a.step),bob=.55*abs(stride);
+  const hats=[' /^\\ ',' _^_ ',' ___ ',' /#\\ '];
+  const coats=['/#%\\','/||\\','/==\\','/@@\\'];
+  const k=1.42;
+  function row(chars,j,ink,shift=0){
+    for(let i=0;i<chars.length;i++){
+      if(chars[i]===' ')continue;
+      const x=u+(i-(chars.length-1)/2+shift)*k,y=v-j*k-bob;
+      if(pen.visible(x,y,d+(v-y)/(2*V)+.55))pen.glyph(chars[i],x,y,ink,15,k);
+    }
+  }
+  if(pen.visible(u,v-4,d+1.6))pen.glow(u,v-4,2.4,.95,INK);
+  row(hats[a.costume],6,a.ink);
+  row('(o)',5,GOLD);
+  row(coats[a.costume],4,a.ink);
+  row('|#|',3,a.ink);
+  row(a.costume===1?'====':'/X\\',2,a.ink);
+  row(stride>0?'/ |':'| \\',1,ICE,stride*.25);
+  row('_',0,BARK,stride*1.35);
+  row('_',0,BARK,-stride*1.35);
+}
 function population(map){
-  const hero={id:'traveller',x:0,z:homeZ};
-  const rabbits=[[-8,34],[7,33],[14,38]].map(([x,z],i)=>({
+  const residents=walkers();
+  residents.forEach((a,i)=>walk(a,[12,6,9,17,5,21,6,13][i]));
+  const hero={id:'traveller',x:-2.7,z:homeZ};
+  const rabbits=[[-8,34],[8,33],[14,38]].map(([x,z],i)=>({
     id:'hare-'+i,x,z,dir:1,wait:i*.76,leap:0,speed:0,rng:map.seed+577*i,
     shelter:map.refuges[i],lift:0,dx:1,dz:0
   }));
-  return {hero,rabbits,lantern:0};
+  return {hero,rabbits,residents,lantern:0};
 }
 // One prevailing wind. Integrate its velocity so the direction of travel
 // stays constant even after hours of running the simulation.
 function gust(t){return .67+.22*sin(t*.73)+.11*sin(t*1.17)}
 function windPhase(t){return .67*t-.22/.73*cos(.73*t)-.11/1.17*cos(1.17*t)}
 function advance(map,actors,pointer,dt,weather=0,t=0){
+  for(const a of actors.residents)walk(a,dt*a.speed*(weather===1?1.5:1));
   const h=actors.hero,ease=1-exp(-dt*6);
   const [hx,hy]=worldPoint(h.x,deck+.2,h.z);
   const near=pointer?clamp(1-hypot((hx+7*detail-pointer.u)*cell,hy-10*detail-pointer.v)/(22*detail)):0;
@@ -76,6 +130,7 @@ const cloak=[
 
 function inhabitants(pen,actors,t,weather){
   const {glyph,glow,visible}=pen;
+  for(const citizen of actors.residents)townsfolk(pen,citizen);
   const {hero:h,rabbits}=actors;
   for(const a of [...rabbits,h].sort((a,b)=>a.x+a.z-b.x-b.z)){
     const [x,y,d]=worldPoint(a.x,deck+.2,a.z);
