@@ -36,19 +36,35 @@ function halo(ink){
   }
   return lightMaps.get(id);
 }
+const movingSheets = new Map();
+function movingFont(px){
+  // A finite set of raster sizes even during continuous wheel zoom.
+  const size=px<5?5:px<9?9:px<16?16:32;
+  if(!movingSheets.has(size)){
+    const font=size+'px "DejaVu Sans Mono",Consolas,monospace';
+    movingSheets.set(size,glyphAtlas(font,size,'middle'));
+  }
+  return {lookup:movingSheets.get(size),ratio:px/size};
+}
 function brush(g,cam,s){
   const {w,h,sx,sy,ox,oy}=cam,pal=tables[daylight];
   const [left,top,right,bottom]=cam.clip||[0,0,w,h];
-  let size=0;
+  const x0=(left-ox)/sx-.5,x1=(right-ox)/sx-.5;
+  const y0=(top-oy)/sy-.5,y1=(bottom-oy)/sy-.5;
+  const near=(x,y,r)=>x>=x0-r&&x<=x1+r&&y>=y0-r&&y<=y1+r;
+  const normal=movingFont(sy*1.14);
+  let size=0,scaled;
   g.textAlign='center';g.textBaseline='middle';
   function glyph(ch,x,y,ink,v,k=1){
     const u=ox+sx*(x+.5),b=oy+sy*(y+.5);
     if(u<left-sy||b<top-sy||u>right+sy||b>bottom+sy)return;
-    if(k!==size){
-      size=k;g.font=(sy*1.14*k).toFixed(2)+'px "DejaVu Sans Mono",Consolas,monospace';
+    if(k!==1&&k!==size){
+      size=k;scaled=movingFont(sy*1.14*k);
     }
-    g.fillStyle=pal[ink*16+clamp(round(v),1,15)];
-    g.fillText(ch,u,b);
+    const font=k===1?normal:scaled;
+    const stamp=font.lookup(ch,pal[ink*16+clamp(round(v),1,15)]);
+    const side=stamp.size*font.ratio;
+    g.drawImage(stamp.sheet,stamp.x,stamp.y,stamp.size,stamp.size,u-side/2,b-side/2,side,side);
   }
   function glow(x,y,r,alpha,ink){
     const u=ox+sx*(x+.5),b=oy+sy*(y+.5),R=r*sy*detail;
@@ -64,7 +80,7 @@ function brush(g,cam,s){
     g.fillRect(ox+x*sx,oy+y*sy,sx+.3,sy+.3);
     glyph(ch,x,y,FLAG,v);
   }
-  return {glyph,glow,visible,cloth};
+  return {glyph,glow,visible,cloth,near};
 }
 // A single projection at fixed resolution for all zoom levels. Never
 // switch the grid on drag or rebuild thousands of glyphs on pointerup.
@@ -176,12 +192,12 @@ function movingLayer(pen){
   const front=new Map(),halo=[];
   function offer(type,args,d){
     const x=round(args[1]),y=round(args[2]);
-    if(!pen.visible(x,y,d))return;
+    if(!pen.visible(x,y,d)||pen.near&&!pen.near(x,y,4))return;
     const index=y*W+x,old=front.get(index);
     if(!old||d>old.d)front.set(index,{type,args,d});
   }
   return {
-    visible:pen.visible,
+    visible:pen.visible,near:pen.near,
     glyph:(ch,x,y,ink,value,k,d)=>offer('glyph',[ch,x,y,ink,value,k],d),
     cloth:(ch,x,y,value,d)=>offer('cloth',[ch,x,y,value],d),
     glow(x,y,r,alpha,ink,d){halo.push({x,y,r,alpha,ink,d})},
@@ -197,12 +213,13 @@ function movingLayer(pen){
 }
 function sails(pen,s,t,weather){
   for(const [u,v,d] of s.mills){
+    if(!pen.near(u,v,38))continue;
     const angle=t*.32+windPhase(t)*(weather===2?.75:.18);
     for(let b=0;b<4;b++){
-      const a=angle+b*Math.PI/2;
+      const a=angle+b*Math.PI/2,c=cos(a),sn=sin(a);
       for(let i=0;i<32;i++)for(let j=0;j<(i>9?6:1);j++){
         const along=i*.148,across=j*.154;
-        const x=along*cos(a)-across*sin(a),y=along*sin(a)+across*cos(a);
+        const x=along*c-across*sn,y=along*sn+across*c;
         pen.glyph(j===0?'#':i%4?'=':'+',u+x*U,v+(x-2*y)*V,j?STONE:BARK,j?13:15,1,d+x+y);
       }
     }
@@ -248,6 +265,7 @@ function climate(pen,s,t,weather){
   // A crest arrives from the right, and passes canopy, stems and smoke together.
   function bend(u,v){return gale?force*(.76+.24*sin(u*.052+v*.019+travel*2.7)):0}
   for(const p of s.stems){
+    if(!pen.near(p.u,p.v,7))continue;
     const shift=bend(p.u,p.v),x=p.u+.36*sin(t*1.7+p.u*.1)-shift*3;
     if(visible(x,p.v,p.d+1.4)){
       glyph(p.flower?'*':shift>.35?'\\':'/',x,p.v-.7+.55*shift,p.flower?ICE:p.grain?GOLD:LEAF,p.flower?15:p.l+3);
@@ -255,6 +273,7 @@ function climate(pen,s,t,weather){
     }
   }
   for(const [x,y,d,rows,ink] of s.crowns){
+    if(!pen.near(x,y,10))continue;
     const lean=bend(x,y)*min(rows*.21,3.8)+.22*sin(t+x);
     for(let i=0;i<3;i++){
       const u=x-lean*(1-i/3);

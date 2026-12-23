@@ -54,31 +54,40 @@ function stockHouse(){
 }
 const layerSize=432;
 function modelPixels(){return houseScale*U*Math.SQRT2*cell*rasterHeight}
-function houseImage(asset,t){
+function houseImage(asset,t,level=0){
   const pixelsPerUnit=modelPixels();
   const step=asset.motion.playing?floor((t-asset.at)*15):0;
   let cache=houseLayers.get(asset);
-  if(cache?.step===step&&cache.light===daylight)return cache.images;
-  const images=cache?.images||[1,2,4].map(n=>canvasFor(layerSize/n,layerSize/n));
-  const image=images[0];
-  const ctx=image.getContext('2d'),model=scenes.House_01;
-  ctx.resetTransform();ctx.clearRect(0,0,layerSize,layerSize);
-  ctx.translate(layerSize/2,layerSize/2);
-  ctx.scale(pixelsPerUnit,pixelsPerUnit);
-  ctx.translate(-model.centerX,-model.centerY);
-  const scale=referenceHeight/(model.bounds.bottom-model.bounds.top)*asset.settings.resolution/100;
-  ctx.scale(1/scale,1/scale);
-  ctx.font=modelFont(asset.settings);
-  ctx.textAlign='center';ctx.textBaseline='alphabetic';
-  const playback={...asset.motion,time:asset.motion.time+step/15*asset.motion.speed};
-  objectPainter(ctx,{...asset,motion:playback},moonlight)(model,scale,measureGrid(ctx));
-  // Use the terrain's downsampling steps to avoid razor-sharp insets at distance.
-  for(let i=1;i<images.length;i++){
-    const c=images[i],g=c.getContext('2d');
-    g.clearRect(0,0,c.width,c.height);
-    g.drawImage(images[i-1],0,0,c.width,c.height);
+  if(!cache){
+    cache={images:[canvasFor(layerSize,layerSize)]};
+    houseLayers.set(asset,cache);
   }
-  houseLayers.set(asset,{images,step,light:daylight});
+  const {images}=cache;
+  if(cache.step!==step||cache.light!==daylight){
+    const image=images[0];
+    const ctx=image.getContext('2d'),model=scenes.House_01;
+    ctx.resetTransform();ctx.clearRect(0,0,layerSize,layerSize);
+    ctx.translate(layerSize/2,layerSize/2);
+    ctx.scale(pixelsPerUnit,pixelsPerUnit);
+    ctx.translate(-model.centerX,-model.centerY);
+    const scale=referenceHeight/(model.bounds.bottom-model.bounds.top)*asset.settings.resolution/100;
+    ctx.scale(1/scale,1/scale);
+    ctx.font=modelFont(asset.settings);
+    ctx.textAlign='center';ctx.textBaseline='alphabetic';
+    const playback={...asset.motion,time:asset.motion.time+step/15*asset.motion.speed};
+    paintModel(ctx,{...asset,motion:playback},moonlight,model,scale);
+    cache.step=step;
+    cache.light=daylight;
+    cache.level=0;
+  }
+  // Match terrain downsampling, but build only levels needed by this camera.
+  while(cache.level<level){
+    const i=cache.level+1,size=layerSize/(2**i);
+    const c=images[i]??=canvasFor(size,size),g=c.getContext('2d');
+    g.clearRect(0,0,size,size);
+    g.drawImage(images[i-1],0,0,size,size);
+    cache.level=i;
+  }
   return images;
 }
 function paintEdits(g,cam,s,t,animated){
@@ -88,7 +97,7 @@ function paintEdits(g,cam,s,t,animated){
     if(asset.motion.playing!==animated)continue;
     if(!slot.runs.length||ox+slot.right*sx<0||oy+slot.bottom*sy<0||
        ox+slot.left*sx>w||oy+slot.top*sy>h)continue;
-    const image=houseImage(asset,t)[rasterLevel(sy)];
+    const level=rasterLevel(sy),image=houseImage(asset,t,level)[level];
     const unit=slot.k*sx,size=layerSize*unit/modelPixels();
     const x=ox+(slot.u+.5)*sx+model.centerX*unit-size/2;
     const y=oy+(slot.v+.5)*sy+model.centerY*unit-size/2;

@@ -25,7 +25,10 @@ const surfaceGlyphFill = 0.88;
 const partsState = createMaterialState(objects);
 let selectedPart = null;
 
+const fontMetrics = new Map();
 function measureGrid(context) {
+  const font = context.font;
+  if (fontMetrics.has(font)) return fontMetrics.get(font);
   const metrics = context.measureText("M");
   const glyphs = new Set(
     Object.values(baseMaterials).map(material => material.glyphs).join("")
@@ -39,11 +42,13 @@ function measureGrid(context) {
   const ascent = Math.max(...glyphMetrics.map(glyph => glyph.actualBoundingBoxAscent));
   const descent = Math.max(...glyphMetrics.map(glyph => glyph.actualBoundingBoxDescent));
 
-  return {
+  const grid = {
     cellWidth: Math.ceil(2 * halfCellWidth),
     cellHeight: Math.ceil(Math.max(fontSize * 1.15, ascent + descent)),
     baselineOffset: (ascent - descent) / 2,
   };
+  fontMetrics.set(font,grid);
+  return grid;
 }
 
 // Renderer — отрисовка
@@ -57,7 +62,23 @@ const scenes = Object.fromEntries(objects.map(object => {
 // A painter owns its state. Rendering one snapshot cannot mutate another
 // house, the editor, or an in-progress GIF.
 const projectedGrids = new WeakMap();
-function objectPainter(context, { settings, partsState, motion }, tint) {
+function objectPainter(context, { settings, partsState, motion }, tint, pass = "full", ink = null) {
+  let matrix, sheet, owner, stroke;
+  function selectFace(face) {
+    if (pass === "full") return true;
+    const moving = motion.mode !== "material" || hasEffects(partsState[settings.object][face.part]);
+    return moving === (pass === "moving");
+  }
+  function prepareStamps(face) {
+    if (pass !== "moving") return;
+    if (ink) {
+      owner = face.order + 1;
+      stroke = tint ? (face.part === "windows" ? .85 : .39) : 0;
+      return;
+    }
+    matrix = context.getTransform();
+    sheet = materialSheet(context.font, tint ? (face.part === "windows" ? .85 : .39) : 0);
+  }
   function glyphStyle(objectId, face) {
     const material = resolveMaterial(face, partsState[objectId][face.part], settings.characterSet, settings.density);
     if (objectId === "House_01") {
@@ -91,7 +112,16 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
 
     const centerX = x + glyph.dx * columnStep;
     const centerY = y + glyph.dy * rowStep;
-    context.fillStyle = tint ? tint(style.part, glyph.color, style.tone, column, row) : glyph.color;
+    const color = tint ? tint(style.part, glyph.color, style.tone, column, row) : glyph.color;
+    if (ink) {
+      plotInk(ink,owner,stroke,glyph.text,color,centerX,centerY,baselineOffset,glyph.rotation,glyph.scale);
+      return 1;
+    }
+    if (sheet) {
+      stampGlyph(context,sheet,matrix,glyph.text,color,centerX,centerY,baselineOffset,glyph.rotation,glyph.scale);
+      return 1;
+    }
+    context.fillStyle = color;
     if (tint) {
       // Fine strokes must survive downsampling, especially the linear set.
       context.strokeStyle = context.fillStyle;
@@ -131,8 +161,10 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
       cellHeight = pitch / cell;
     }
     const key = [scale, cellWidth, cellHeight].join("/");
-    let grid = projectedGrids.get(surfaces);
-    if (!grid || grid.key !== key) {
+    let grids = projectedGrids.get(surfaces);
+    if (!grids) projectedGrids.set(surfaces, grids = new Map());
+    let grid = grids.get(key);
+    if (!grid) {
       const cellsByFace = new Map();
       let potential = 0;
 
@@ -150,18 +182,20 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
       }
 
       grid = { key, cellsByFace, potential };
-      projectedGrids.set(surfaces, grid);
+      if (grids.size >= 8) grids.delete(grids.keys().next().value);
+      grids.set(key, grid);
     }
     const { cellsByFace, potential } = grid;
     let drawn = 0;
     for (const [face, cells] of cellsByFace) {
+      if (!selectFace(face)) continue;
       const style = glyphStyle(id, face);
-      context.save();
-      clipToFace(face, scale);
+      if (!ink) { context.save();clipToFace(face, scale); }
+      prepareStamps(face);
       for (const [column, row, x, y] of cells) {
         drawn += drawCell(style, column, row, x, y, cellWidth, cellHeight, baselineOffset, x / scale, y / scale);
       }
-      context.restore();
+      if (!ink) context.restore();
     }
     return { potential, drawn };
   }
@@ -171,6 +205,7 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
     let drawn = 0;
 
     for (const face of surfaces) {
+      if (!selectFace(face)) continue;
       const style = glyphStyle(id, face);
       const [x, y] = face.grid.origin.map(value => value * scale);
       const [ux, uy] = face.grid.along.map(value => value * scale);
@@ -188,17 +223,12 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
       context.save();
       clipToFace(face, scale);
       context.transform(ux / localWidth, uy / localWidth, vx / localHeight, vy / localHeight, x, y);
-      for (let row = 0; row < rows; row++) {
-        const v = (row + 0.5) / rows;
-        for (let column = 0; column < columns; column++) {
-          const u = (column + 0.5) / columns;
-          const centerX = (x + u * ux + v * vx) / scale;
-          const centerY = (y + u * uy + v * vy) / scale;
-          if (nearestFace(surfaces, centerX, centerY) !== face) continue;
-          potential++;
-          drawn += drawCell(style, column, row, (column + 0.5) * columnStep, (row + 0.5) * rowStep,
-            columnStep, rowStep, baselineOffset, centerX, centerY);
-        }
+      prepareStamps(face);
+      const positions = surfaceSamples(face,surfaces,scale,columns,rows,x,y,ux,uy,vx,vy);
+      potential += positions.length;
+      for (const [column,row,centerX,centerY] of positions) {
+        drawn += drawCell(style, column, row, (column + 0.5) * columnStep, (row + 0.5) * rowStep,
+          columnStep, rowStep, baselineOffset, centerX, centerY);
       }
       context.restore();
     }
@@ -208,6 +238,68 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
   const renderers = { screen: renderScreenGrid, surface: renderSurfaceGrid };
 
   return renderers[settings.mode];
+}
+
+// A surface sample belongs to the nearest solid face, even when its glyph disappears.
+const sampleCache = new WeakMap();
+function surfaceSamples(face,surfaces,scale,columns,rows,x,y,ux,uy,vx,vy) {
+  let cache = sampleCache.get(face);
+  if (!cache) sampleCache.set(face,cache=new Map());
+  const key = [scale,columns,rows].join("/");
+  if (cache.has(key)) return cache.get(key);
+  const positions = [];
+  for (let row = 0; row < rows; row++) {
+    const v = (row + .5)/rows;
+    for (let column = 0; column < columns; column++) {
+      const u = (column + .5)/columns;
+      const a = (x + u*ux + v*vx)/scale, b = (y + u*uy + v*vy)/scale;
+      if (nearestFace(surfaces,a,b) === face) positions.push([column,row,a,b]);
+    }
+  }
+  if (cache.size >= 8) cache.delete(cache.keys().next().value);
+  cache.set(key,positions);
+  return positions;
+}
+
+// Preview, map and GIF use independent targets. Time is deliberately absent
+// from the static key. Editing any part or changing illumination invalidates it.
+const fixedSurfaces = new WeakMap();
+function paintModel(ctx, asset, tint, scene, scale) {
+  const metrics = measureGrid(ctx);
+  const { motion, settings, partsState } = asset;
+  if (motion.mode === "off" ||
+      (motion.mode === "material" && !Object.values(partsState[scene.id]).some(hasEffects))) {
+    return objectPainter(ctx,asset,tint)(scene,scale,metrics);
+  }
+  const parts = Object.values(partsState[scene.id]);
+  let count = 0;
+  if (motion.mode === "material" && parts.some(part=>!hasEffects(part))) {
+    const {width,height} = ctx.canvas;
+    const m = ctx.getTransform();
+    const key = JSON.stringify([settings,parts,!!tint,daylight,width,height,scale,ctx.font,m.a,m.b,m.c,m.d,m.e,m.f]);
+    let cache = fixedSurfaces.get(ctx);
+    if (!cache || cache.key !== key) {
+      const image = canvasFor(width,height), g = image.getContext('2d');
+      g.setTransform(m.a,m.b,m.c,m.d,m.e,m.f);
+      g.font = ctx.font;
+      g.textAlign = ctx.textAlign;
+      g.textBaseline = ctx.textBaseline;
+      const stats = objectPainter(g,asset,tint,"fixed")(scene,scale,metrics);
+      cache = {key,image,stats};
+      fixedSurfaces.set(ctx,cache);
+    }
+    ctx.save();ctx.resetTransform();ctx.drawImage(cache.image,0,0);ctx.restore();
+    count = cache.stats.drawn;
+    if (settings.mode === "surface") {
+      const moving = objectPainter(ctx,asset,tint,"moving")(scene,scale,metrics);
+      return {potential:moving.potential+cache.stats.potential,drawn:count+moving.drawn};
+    }
+  }
+  const ink = settings.mode === "screen" ? inkTarget(ctx,scene,scale) : null;
+  const result = objectPainter(ctx,asset,tint,"moving",ink)(scene,scale,metrics);
+  if (ink) compositeInk(ctx,ink);
+  result.drawn += count;
+  return result;
 }
 
 function render() {
@@ -247,9 +339,8 @@ function drawScene(width, height) {
   context.textAlign = "center";
   context.textBaseline = "alphabetic";
 
-  const metrics = measureGrid(context);
   const tint = settings.object === "House_01" && scenePalette ? moonlight : null;
-  return objectPainter(context, { settings, partsState, motion }, tint)(scene, scale, metrics);
+  return paintModel(context, { settings, partsState, motion }, tint, scene, scale);
 }
 
 // Controls — управление
