@@ -3,14 +3,14 @@
 const climates=['Ясно','Дождь','Ветер','Обратный дождь'];
 // Each route is a walk along connected segments of the town street graph.
 const routes=[
-  [[-7,0],[-7,5],[0,5],[0,31]],
-  [[8,-5.5],[8,5],[0,5],[0,15],[7,15],[7,14]],
-  [[-14,1.4],[-14,5],[-10,5],[-10,15],[-14,15],[-14,11.4]],
-  [[14,.4],[14,5],[10,5],[10,15],[14,15],[14,9.4]],
-  [[-6,13.3],[-6,15],[0,15],[0,5],[8,5]],
-  [[-14,5],[14,5]],
-  [[0,31],[0,5],[-10,5],[-10,15],[10,15]],
-  [[0,17],[0,32],[5,40.333]]
+  [[-7,-5],[-7,6],[0,6],[0,39]],
+  [[11,-7],[11,6],[0,6],[0,21],[9,21],[9,19.5]],
+  [[-19,3.5],[-19,6],[-13,6],[-13,15],[-19,15]],
+  [[19,2.4],[19,6],[13,6],[13,15],[19,15]],
+  [[-8,19.5],[-8,21],[0,21],[0,6],[11,6]],
+  [[-19,6],[19,6]],
+  [[0,41],[0,6],[-13,6],[-13,21],[13,21]],
+  [[-14,41],[0,41],[13,41]]
 ];
 function walkers(){
   return routes.map((path,i)=>({
@@ -39,13 +39,18 @@ function townsfolk(pen,a){
     for(let i=0;i<chars.length;i++){
       if(chars[i]===' ')continue;
       const x=u+(i-(chars.length-1)/2+shift)*k,y=v-j*k-bob;
-      if(pen.visible(x,y,d+(v-y)/(2*V)+.55))pen.glyph(chars[i],x,y,ink,15,k);
+      if(pen.visible(x,y,d+(v-y)/(2*V)+.55))pen.glyph(chars[i],x,y,ink,15,k,d+(v-y)/(2*V)+.55);
     }
   }
-  if(pen.visible(u,v-4,d+1.6))pen.glow(u,v-4,2.4,.95,INK);
-  row(hats[a.costume],6,a.ink);
+  if(pen.visible(u,v-4,d+1.6))pen.glow(u,v-4,2.4,.95,INK,d+1.6);
+  row(a.worker?'_^^_':hats[a.costume],6,a.ink);
   row('(o)',5,GOLD);
   row(coats[a.costume],4,a.ink);
+  if(a.worker){
+    const swing=sin(a.step*.45);
+    row('/',3,BARK,2.1);
+    row(swing>0?'T':'Y',4+swing,SOIL,2.8);
+  }
   row('|#|',3,a.ink);
   row(a.costume===1?'====':'/X\\',2,a.ink);
   row(stride>0?'/ |':'| \\',1,ICE,stride*.25);
@@ -55,12 +60,16 @@ function townsfolk(pen,a){
 function population(map){
   const residents=walkers();
   residents.forEach((a,i)=>walk(a,[12,6,9,17,5,21,6,13][i]));
-  const hero={id:'traveller',x:-2.7,z:homeZ};
-  const rabbits=[[-8,34],[8,33],[14,38]].map(([x,z],i)=>({
+  const workers=map.farms.flatMap(f=>[f.left+2.6,f.right-2.6].map((x,i)=>({
+    worker:true,ink:i?BARK:GOLD,costume:2,speed:.78,dir:1,step:0,to:1,
+    x,z:44,path:[[x,44],[x,50],[x+1,50],[x+1,44]]
+  })));
+  workers.forEach((a,i)=>walk(a,i*2.7));
+  const rabbits=[[-8,54],[10,56],[17,53]].map(([x,z],i)=>({
     id:'hare-'+i,x,z,dir:1,wait:i*.76,leap:0,speed:0,rng:map.seed+577*i,
     shelter:map.refuges[i],lift:0,dx:1,dz:0
   }));
-  return {hero,rabbits,residents,lantern:0};
+  return {rabbits,residents,workers};
 }
 // One prevailing wind. Integrate its velocity so the direction of travel
 // stays constant even after hours of running the simulation.
@@ -68,10 +77,7 @@ function gust(t){return .67+.22*sin(t*.73)+.11*sin(t*1.17)}
 function windPhase(t){return .67*t-.22/.73*cos(.73*t)-.11/1.17*cos(1.17*t)}
 function advance(map,actors,pointer,dt,weather=0,t=0){
   for(const a of actors.residents)walk(a,dt*a.speed*(weather===1?1.5:1));
-  const h=actors.hero,ease=1-exp(-dt*6);
-  const [hx,hy]=worldPoint(h.x,deck+.2,h.z);
-  const near=pointer?clamp(1-hypot((hx+7*detail-pointer.u)*cell,hy-10*detail-pointer.v)/(22*detail)):0;
-  actors.lantern+=ease*(near-actors.lantern);
+  for(const a of actors.workers)walk(a,dt*a.speed);
   for(const a of actors.rabbits){
     const random=()=>((a.rng=(Math.imul(a.rng,1664525)+1013904223)>>>0)/4294967296);
     a.lift+=((weather===3?2.3+sin(t*2+a.x*.3):0)-a.lift)*min(1,dt*4);
@@ -96,7 +102,7 @@ function advance(map,actors,pointer,dt,weather=0,t=0){
     }
     const step=a.speed*dt*(weather===2?.52:weather===3?.34:1);
     const nx=a.x+step*a.dx,nz=a.z+step*a.dz;
-    const valid=(x,z)=>abs(x)<17&&z>29&&z<42&&ground(map,x,z)===MEADOW;
+    const valid=(x,z)=>abs(x)<22&&z>51&&z<58&&ground(map,x,z)===MEADOW;
     if(valid(nx,nz)){a.x=nx;a.z=nz}
     else if(valid(nx,a.z))a.x=nx;
     else if(valid(a.x,nz))a.z=nz;
@@ -109,58 +115,16 @@ function advance(map,actors,pointer,dt,weather=0,t=0){
     }
   }
 }
-const cloak=[
- '       _^_      ',
- '      /###\\     ',
- '     /#@@@#\\    ',
- '     |%@@@%|    ',
- '     /%%%%%\\    ',
- '    /@#M|M##\\   ',
- '   /@@#X|@M#|   ',
- '   |@#/M|#X#|   ',
- '  /@@//M|#M#\\   ',
- '  |@X///|#@M|   ',
- ' /@@/#/M|/#%\\   ',
- '/#//#/M/|#@M|   ',
- '~==##/M/|#%#\\   ',
- '   ^^==/^=^^    ',
- '      |   |     ',
- '     /_   L_    '
-];
-
 function inhabitants(pen,actors,t,weather){
-  const {glyph,glow,visible}=pen;
   for(const citizen of actors.residents)townsfolk(pen,citizen);
-  const {hero:h,rabbits}=actors;
-  for(const a of [...rabbits,h].sort((a,b)=>a.x+a.z-b.x-b.z)){
+  for(const worker of actors.workers)townsfolk(pen,worker);
+  for(const a of actors.rabbits){
     const [x,y,d]=worldPoint(a.x,deck+.2,a.z);
-    const wind=weather===2?gust(t):.12;
     function mark(ch,u,v,ink,value,k){
-      if(visible(u,v,d+(y-v)/(2*V)+1.4))glyph(ch,u,v,ink,value,k);
+      if(pen.visible(u,v,d+(y-v)/(2*V)+.4))pen.glyph(ch,u,v,ink,value,k,d+(y-v)/(2*V)+.4);
     }
-    if(a===h){
-      const size=.79*detail;
-
-      const fabric=FLAG;
-      glow(x,y-5*detail,6.6,.88,INK);
-      for(let j=0;j<cloak.length;j++){
-        for(let i=0;i<cloak[j].length;i++){
-          const ch=cloak[j][i];if(ch===' ')continue;
-          const leg=j>=14;
-          const v=leg?12:clamp(9+i*.62+sin(i*2.7+j*.6)*2,6,15);
-          mark(ch,x+(i-8)*size,y+(j-15)*size,leg?ICE:fabric,v,size);
-        }
-      }
-      for(let i=0;i<20+wind*13;i++){
-        const dy=sin(i*.28-(weather===2?windPhase(t)*4.7:t*2.7))*i*.058+i*(weather===1?.19:.08-wind*.14);
-        mark('~%#M='[i%5],x-(4+i)*size,y+(dy-11)*size,fabric,15-i*.17,size);
-      }
-      for(let i=0;i<13;i++)mark('|',x+(8+.09*i)*size,y-i*size,SOIL,14,size);
-      glow(x+9*size,y-13*size,3.8+actors.lantern*6,.85,GOLD);
-      mark('*',x+9*size,y-13*size,GOLD,15,size*1.35);
-    }else{
       const k=1.3*detail,jump=abs(sin(a.leap)),u=y-1.6*detail*jump-a.lift*V*2;
-      glow(x,y-detail,3.6,.96,INK);
+      if(pen.visible(x,y-detail,d+1))pen.glow(x,y-detail,3.6,.96,INK,d+1);
       const sprite=jump>.44?['    // ','   (o> ','o(@@/  ',' /  \\  ']:['   \\| ','   (o>','o(@@/ ',' /_L  '];
       sprite.forEach((s,j)=>[...s].forEach((ch,i)=>{
         if(ch===' ')return;
@@ -168,6 +132,5 @@ function inhabitants(pen,actors,t,weather){
         mark(ch,x+(i-3)*k*a.dir,u+(j-sprite.length+1)*k,
           ch==='o'&&i>1?GOLD:ICE,j===3?11:15,k);
       }));
-    }
   }
 }

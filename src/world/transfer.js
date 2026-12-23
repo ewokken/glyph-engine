@@ -23,11 +23,21 @@ function snapshotHouse(at){
 
 // One material palette for the scene, preview and Studio GIF.
 const houseInks={windows:GOLD,roof:ROOF,door:BARK,frame:BARK,foundation:SLATE};
-function moonlight(part,color){
+function modelFont(configuration){
+  if(configuration.object==='House_01'&&configuration.mode==='screen'){
+    const {top,bottom}=scenes.House_01.bounds;
+    const size=referenceHeight/(bottom-top)/(houseScale*U*Math.SQRT2*cell)*1.15;
+    return 'bold '+size+'px "DejaVu Sans Mono",Consolas,monospace';
+  }
+  return fontSize+'px '+getComputedStyle(canvas).fontFamily;
+}
+function moonlight(part,color,tone,column=0,row=0){
   const level=parseInt(color.slice(1,3),16);
   if(!level)return '#000000';
   const ink=houseInks[part]??STONE;
-  const gain=part==='windows'?3.2:part==='roof'?1.65:part==='frame'||part==='door'?1.65:1.21;
+  const grain=1+(((column*17+row*13)%7+7)%7-3)*.035;
+  const gain=grain*(part==='windows'?2.25:part==='roof'?(tone==='side'?.9:1.05):
+    part==='frame'||part==='door'?.89:tone==='side'?.66:.88);
   return tables[0][ink*16+clamp(round(level*gain/17),1,15)];
 }
 const houseLayers=new WeakMap();
@@ -37,12 +47,15 @@ function stockHouse(){
   return baseHouse??={settings:DEFAULTS,partsState:createMaterialState(objects),
     motion:{playing:false,time:0,speed:1,mode:'off'},at:0};
 }
-const pixelsPerUnit=126,layerSize=768;
+const layerSize=432;
+function modelPixels(){return houseScale*U*Math.SQRT2*cell*rasterHeight}
 function houseImage(asset,t){
+  const pixelsPerUnit=modelPixels();
   const step=asset.motion.playing?floor((t-asset.at)*15):0;
   let cache=houseLayers.get(asset);
-  if(cache?.step===step)return cache.image;
-  const image=cache?.image||canvasFor(layerSize,layerSize);
+  if(cache?.step===step)return cache.images;
+  const images=cache?.images||[1,2,4].map(n=>canvasFor(layerSize/n,layerSize/n));
+  const image=images[0];
   const ctx=image.getContext('2d'),model=scenes.House_01;
   ctx.resetTransform();ctx.clearRect(0,0,layerSize,layerSize);
   ctx.translate(layerSize/2,layerSize/2);
@@ -50,12 +63,18 @@ function houseImage(asset,t){
   ctx.translate(-model.centerX,-model.centerY);
   const scale=referenceHeight/(model.bounds.bottom-model.bounds.top)*asset.settings.resolution/100;
   ctx.scale(1/scale,1/scale);
-  ctx.font=fontSize+'px '+getComputedStyle(canvas).fontFamily;
+  ctx.font=modelFont(asset.settings);
   ctx.textAlign='center';ctx.textBaseline='alphabetic';
   const playback={...asset.motion,time:asset.motion.time+step/15*asset.motion.speed};
   objectPainter(ctx,{...asset,motion:playback},moonlight)(model,scale,measureGrid(ctx));
-  houseLayers.set(asset,{image,step});
-  return image;
+  // Use the terrain's downsampling steps to avoid razor-sharp insets at distance.
+  for(let i=1;i<images.length;i++){
+    const c=images[i],g=c.getContext('2d');
+    g.clearRect(0,0,c.width,c.height);
+    g.drawImage(images[i-1],0,0,c.width,c.height);
+  }
+  houseLayers.set(asset,{images,step});
+  return images;
 }
 function paintEdits(g,cam,s,t){
   const {sx,sy,ox,oy,w,h}=cam,model=scenes.House_01;
@@ -63,8 +82,8 @@ function paintEdits(g,cam,s,t){
     const asset=map.buildings[slot.id].asset||stockHouse();
     if(!slot.runs.length||ox+slot.right*sx<0||oy+slot.bottom*sy<0||
        ox+slot.left*sx>w||oy+slot.top*sy>h)continue;
-    const image=houseImage(asset,t);
-    const unit=slot.k*sx,size=layerSize*unit/pixelsPerUnit;
+    const image=houseImage(asset,t)[rasterLevel(sy)];
+    const unit=slot.k*sx,size=layerSize*unit/modelPixels();
     const x=ox+(slot.u+.5)*sx+model.centerX*unit-size/2;
     const y=oy+(slot.v+.5)*sy+model.centerY*unit-size/2;
     g.save();
@@ -72,7 +91,7 @@ function paintEdits(g,cam,s,t){
     for(const [a,b,n] of slot.runs)g.rect(ox+a*sx,oy+b*sy,n*sx,sy);
     g.clip();
     g.fillStyle=backdrop;g.fillRect(x,y,size,size);
-    if(size<layerSize/2)g.imageSmoothingQuality='medium';
+
     g.drawImage(image,x,y,size,size);
     g.restore();
   }

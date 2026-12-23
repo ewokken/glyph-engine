@@ -2,7 +2,7 @@
 
 const DEFAULTS = {
   object: "House_01",
-  mode: "surface",
+  mode: "screen",
   resolution: 100,
   density: 100,
   characterSet: "mixed",
@@ -59,7 +59,21 @@ const scenes = Object.fromEntries(objects.map(object => {
 function objectPainter(context, { settings, partsState, motion }, tint) {
   function glyphStyle(objectId, face) {
     const material = resolveMaterial(face, partsState[objectId][face.part], settings.characterSet, settings.density);
+    if (objectId === "House_01") {
+      const part = partsState[objectId][face.part];
+      const set = part.characterSet === "inherit" ? settings.characterSet : part.characterSet;
+      if (set === "mixed") {
+        const side = face.tone === "side";
+        const pattern = {
+          roof: side ? "/\\:x+" : "X/#x+",
+          walls: side ? ":_-=+" : "+:#%_=",
+          frame: "|||#+", door: "|#//", foundation: "%#+:", chimney: "#=%:", windows: "#M|"
+        };
+        material.glyphs = pattern[face.part];
+      }
+    }
     const style = prepareGlyphs(objectId, face.id, settings.seed, material);
+    style.tone = face.tone;
     style.part = face.part;
     return style;
   }
@@ -76,11 +90,11 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
 
     const centerX = x + glyph.dx * columnStep;
     const centerY = y + glyph.dy * rowStep;
-    context.fillStyle = tint ? tint(style.part, glyph.color) : glyph.color;
+    context.fillStyle = tint ? tint(style.part, glyph.color, style.tone, column, row) : glyph.color;
     if (tint) {
       // Fine strokes must survive downsampling, especially the linear set.
       context.strokeStyle = context.fillStyle;
-      context.lineWidth = style.part === "windows" ? 1.65 : 0.85;
+      context.lineWidth = style.part === "windows" ? 0.85 : 0.39;
     }
     if (glyph.rotation === 0 && glyph.scale === 1) {
       if (tint) context.strokeText(glyph.text, centerX, centerY + baselineOffset);
@@ -109,6 +123,12 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
   }
 
   function renderScreenGrid({ id, bounds, surfaces }, scale, { cellWidth, cellHeight, baselineOffset }) {
+    // Grid pitch is identical to one terrain cell at 100% detail.
+    if (id === "House_01") {
+      const pitch = referenceHeight / (bounds.bottom - bounds.top) / (houseScale * U * Math.SQRT2);
+      cellWidth = pitch;
+      cellHeight = pitch / cell;
+    }
     const cellsByFace = new Map();
     let potential = 0;
     let drawn = 0;
@@ -215,7 +235,7 @@ function drawScene(width, height) {
   const scale = planeScale * resolution;
   context.scale(fit / resolution, fit / resolution);
   context.translate(-scene.centerX * scale, -scene.centerY * scale);
-  context.font = `${fontSize}px ${getComputedStyle(canvas).fontFamily}`;
+  context.font = modelFont(settings);
   context.textAlign = "center";
   context.textBaseline = "alphabetic";
 

@@ -1,13 +1,13 @@
 "use strict";
 // Palette order follows the surface ids in landscape.js.
 const swatches=[
- ['cbd9ef','72a6df','e7f6ff','ffcc73','67c7a6','4b98e3','ff5747','a99281','78efff','97dfff','769dd1','d89768','02050d','9fe5cf'],
+ ['cbc6d6','8696be','e4e6f4','ffb759','7ba59b','48769f','ee3945','b29b91','b3bbf2','a1cce3','787fa4','ce9065','050510','708987','ff582a','b42343'],
 
 ];
 const rgb=swatches.map(s=>s.map(c=>c.match(/../g).map(k=>parseInt(k,16))));
 const tables=rgb.map(s=>s.flatMap(c=>Array.from({length:16},(_,i)=>
   'rgb('+c.map(v=>min(255,round(3+v*(i/15)**1.11))).join(',')+')')));
-const backdrop='#040812';
+const backdrop='#060712';
 function cameraFor(g){
   const {width:w,height:h}=g.canvas;
   const sy=max(w/((W-2)*cell),h/H)*zoom,sx=sy*cell;
@@ -51,7 +51,8 @@ function brush(g,cam,s){
     g.globalAlpha=clamp(alpha);g.drawImage(halo(ink),u-R,b-R,2*R,2*R);g.globalAlpha=1;
   }
   function visible(x,y,d){
-    return x>=0&&y>=0&&x<W&&y<H&&s.depth[round(y)*W+round(x)]<=d+.01;
+    x=round(x);y=round(y);
+    return x>=0&&y>=0&&x<W&&y<H&&s.depth[y*W+x]<=d+.01;
   }
   function cloth(ch,x,y,v){
     g.fillStyle=backdrop;
@@ -63,17 +64,17 @@ function brush(g,cam,s){
 // A single projection at fixed resolution for all zoom levels. Never
 // switch the grid on drag or rebuild thousands of glyphs on pointerup.
 const layers=new WeakMap();
-const rasterHeight=10;
+const rasterHeight=8;
 function bake(s){
   const sy=rasterHeight,sx=sy*cell,w=Math.ceil(W*sx),h=H*sy;
   const c=canvasFor(w,h);
   const g=c.getContext('2d',{alpha:false}),pal=tables[0];
   g.fillStyle=backdrop;g.fillRect(0,0,w,h);
   const {glow}=brush(g,{w,h,sx,sy,ox:0,oy:0},s);
-  glow(C,124,75,.14,ROOF);
+  glow(C,124,75,.2,SLATE);
   glow(C-132,192,42,.13,FOAM);
-  glow(C+48,150,46,.1,GOLD);
-  g.font='bold 11.5px "DejaVu Sans Mono",Consolas,monospace';
+  glow(C-42,180,56,.105,EMBER);
+  g.font='bold 9.2px "DejaVu Sans Mono",Consolas,monospace';
   for(let i=0;i<s.cells.length;i++){
     const p=s.cells[i];
     if(!p||(p&255)===32||s.houses.owner[i])continue;
@@ -82,6 +83,9 @@ function bake(s){
     g.fillText(String.fromCharCode(p&255),(x+.5)*sx,(y+.5)*sy);
     if(p>>12===GOLD&&(p&255)===35&&y%4===0&&x%3===0)glow(x,y,1.9,.38,GOLD);
   }
+  const fog=g.createRadialGradient(w*.49,h*.46,h*.13,w*.49,h*.46,w*.52);
+  fog.addColorStop(0,'#1a102200');fog.addColorStop(.58,'#130d2312');fog.addColorStop(1,'#02020de3');
+  g.fillStyle=fog;g.fillRect(0,0,w,h);
   // Filter the same pixels once for distant views. All levels contain
   // exactly the same glyphs. No full-size resampling on each pan.
   const pyramid=[c];
@@ -93,12 +97,64 @@ function bake(s){
   }
   return pyramid;
 }
+function rasterLevel(sy){return sy<=2.68?2:sy<=5.36?1:0}
 function terrain(g,cam,s){
   if(!layers.has(s))layers.set(s,bake(s));
   const {w,h,sy,ox,oy}=cam;
-  const level=sy<=3.35?2:sy<=6.7?1:0;
+  const level=rasterLevel(sy);
   const k=rasterHeight/(sy*2**level);
   g.drawImage(layers.get(s)[level],-ox*k,-oy*k,w*k,h*k,0,0,w,h);
+}
+// Orthographic depth grows along (1,1,1). Moving glyphs first compete
+// against the static surface, then against each other, not their draw order.
+function movingLayer(pen){
+  const front=new Map(),halo=[];
+  function offer(type,args,d){
+    const x=round(args[1]),y=round(args[2]);
+    if(!pen.visible(x,y,d))return;
+    const index=y*W+x,old=front.get(index);
+    if(!old||d>old.d)front.set(index,{type,args,d});
+  }
+  return {
+    visible:pen.visible,
+    glyph:(ch,x,y,ink,value,k,d)=>offer('glyph',[ch,x,y,ink,value,k],d),
+    cloth:(ch,x,y,value,d)=>offer('cloth',[ch,x,y,value],d),
+    glow(x,y,r,alpha,ink,d){halo.push({x,y,r,alpha,ink,d})},
+    flush(){
+      for(const h of halo){
+        const cover=front.get(round(h.y)*W+round(h.x));
+        if(!cover||cover.d<=h.d+.6)pen.glow(h.x,h.y,h.r,h.alpha,h.ink);
+      }
+      // Font footprints can span adjacent cells. Draw nearer footprints last.
+      for(const p of [...front.values()].sort((a,b)=>a.d-b.d))pen[p.type](...p.args);
+    }
+  };
+}
+function sails(pen,s,t,weather){
+  for(const [u,v,d] of s.mills){
+    const angle=t*.32+windPhase(t)*(weather===2?.75:.18);
+    for(let b=0;b<4;b++){
+      const a=angle+b*Math.PI/2;
+      for(let i=0;i<32;i++)for(let j=0;j<(i>9?6:1);j++){
+        const along=i*.148,across=j*.154;
+        const x=along*cos(a)-across*sin(a),y=along*sin(a)+across*cos(a);
+        pen.glyph(j===0?'#':i%4?'=':'+',u+x*U,v+(x-2*y)*V,j?STONE:BARK,j?13:15,1,d+x+y);
+      }
+    }
+    pen.glyph('@',u,v,GOLD,15,2,d+.6);
+  }
+}
+function braziers(pen,s,t){
+  for(const [u,v,d] of s.fires){
+    for(let j=0;j<12;j++){
+      const k=(j/12+t*.86)%1;
+      const x=u+sin(j*7+t*4)*(1.6-k)-k;
+      const y=v-7*k;
+      if(pen.visible(x,y,d+k*1.5+.65))
+        pen.glyph(k>.6?'^':j%2?'*':'#',x,y,k>.55?FLAME:GOLD,15-k*4,1.36-k*.5);
+    }
+    if(pen.visible(u,v,d+.55))pen.glow(u,v-2,4.4,.52+.11*sin(t*9+v),FLAME);
+  }
 }
 function banners(pen,s,t,weather){
   const {visible,cloth}=pen;
@@ -111,10 +167,11 @@ function banners(pen,s,t,weather){
       // Top edge stays attached even in a gale. Test the displaced letter,
       // not its original row, against the same depth field as the masonry.
       for(let j=0;j<4*detail;j++){
-        if(i>n-3&&(j===1||j===2))continue;
+        if(i>n-2-(j%3)*1.6&&j!==0||i>n*.65&&j===3)continue;
         const u=p.u-i,v=p.v+dy+j;
-        if(visible(u,v,p.d-j/(2*V)+.45))
-          cloth(('%#M=')[(i+j)&3],u,v,15-j*.42/detail);
+        const d=p.d-(dy+j)/(2*V)+.45;
+        if(visible(u,v,d))
+          cloth(i===6||j===3&&i>=4&&i<=8?'+':('%#M=')[(i+j)&3],u,v,15-j*.34,d);
       }
     }
   }
@@ -239,7 +296,7 @@ function paint(g,cam,s,t){
     const k=.5+.5*sin(t*1.37+a);
     if(weather!==1){glow(u,v,3.3,k*.46,MAGIC);glyph('+',u,v,MAGIC,6+9*k,1.3)}
   }
-  banners(pen,s,t,weather);
+  braziers(pen,s,t);
   for(let i=0;i<7;i++){
     const u=weather===2?W+17-(windPhase(t)*11+W*.27+s.seed%23)%(W+62):(t*4.4+W*.27+s.seed%23)%(W+62)-17;
     const x=u+(weather===2?1:-1)*abs(i-3)*6,y=25*detail+(i-3)*2.1+sin(t*.72+i)*.76;
@@ -247,7 +304,11 @@ function paint(g,cam,s,t){
     glyph(wings[0],x,y,ICE,11);glyph(wings[1],x+1,y,ICE,11);
   }
   climate(pen,s,t,weather);
-  inhabitants(pen,actors,t,weather);
+  const moving=movingLayer(pen);
+  banners(moving,s,t,weather);
+  sails(moving,s,t,weather);
+  inhabitants(moving,actors,t,weather);
+  moving.flush();
 }
 function renderWorld(g,t){
   const cam=cameraFor(g);
