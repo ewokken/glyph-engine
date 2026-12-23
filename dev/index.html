@@ -132,11 +132,12 @@ summary{cursor:pointer}
   
   
   
+  
 </head>
 <body>
 <header>
   <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 30 10 16 18 2 10Z M2 15l14 8 14-8M2 20l14 8 14-8"/></svg>GLYPH ENGINE</div>
-  <div class="title">The Crossing <small>0.4.0</small></div>
+  <div class="title">The Crossing <small>0.4.1</small></div>
   <div class="actions">
     <select id="destination" aria-label="Перейти к месту">
       <option value="">Вся крепость</option>
@@ -178,7 +179,7 @@ summary{cursor:pointer}
   </section>
   <aside id="studio" hidden aria-label="Редактор дома">
     <div class="panel-top">
-      <div class="row"><h1>Мастерская</h1><small>STUDIO 0.0.13</small><button id="close" aria-label="Закрыть редактор">×</button></div>
+      <div class="row"><h1>Мастерская</h1><small>STUDIO 0.0.14</small><button id="close" aria-label="Закрыть редактор">×</button></div>
       <div class="row"><select id="target" aria-label="Дом на карте"></select>
       <button id="locate" title="Показать выбранный дом на карте">На карте</button></div>
     </div>
@@ -1805,6 +1806,188 @@ function inhabitants(pen,actors,t,weather){
   }
 }
 </script>
+<script id="atlas-module">
+"use strict";
+
+// Bounded pages instead of a canvas per glyph. Zoom, rotation and jitter are
+// applied to the destination rectangle, so they never grow the cache.
+function glyphAtlas(font, pixels, baseline, strokeWidth = 0) {
+  const size = Math.ceil(pixels * 1.65), span = size * 12;
+  const entries = new Map();
+  let sheet, pen, cursor = 0;
+  function lookup(ch, color) {
+    const key = ch + color;
+    let item = entries.get(key);
+    if (item) return item;
+    if (cursor === 144) cursor = 0;
+    if (!cursor) {
+      if (entries.size >= 144 * 12) entries.clear();
+      sheet = canvasFor(span, span);
+      pen = sheet.getContext("2d");
+      pen.font = font;
+      pen.textAlign = "center";
+      pen.textBaseline = baseline;
+      pen.lineWidth = strokeWidth || 1;
+    }
+    const x = (cursor % 12) * size, y = Math.floor(cursor / 12) * size;
+    const cx = x + size / 2, cy = y + size / 2;
+    const base = baseline === "alphabetic" ? pixels * .31 : 0;
+    pen.fillStyle = color;
+    if (strokeWidth) {
+      pen.strokeStyle = color;
+      pen.strokeText(ch, cx, cy + base);
+    }
+    pen.fillText(ch, cx, cy + base);
+    item = {sheet, x, y, size, base};
+    cursor++;
+    entries.set(key, item);
+    return item;
+  }
+  return lookup;
+}
+
+const modelSheets = new Map();
+function materialSheet(font, stroke) {
+  const key = font + '/' + stroke;
+  if (!modelSheets.has(key)) {
+    const px = parseFloat(font.match(/[\d.]+px/)[0]);
+    const factor = 16 / px;
+    const lookup = glyphAtlas(font.replace(/[\d.]+px/, "16px"),16,"alphabetic",stroke*factor);
+    modelSheets.set(key, {lookup, factor});
+  }
+  return modelSheets.get(key);
+}
+
+// Preserve the face transform and clip. One draw replaces text shaping,
+// stroking and an additional save/restore pair for every moving letter.
+function stampGlyph(ctx, sheet, matrix, ch, color, x, y, baseline, rotation, scale) {
+  const stamp = sheet.lookup(ch,color);
+  const a = Math.cos(rotation)*scale, b = Math.sin(rotation)*scale;
+  const m = matrix;
+  ctx.setTransform(m.a*a + m.c*b, m.b*a + m.d*b,
+    m.c*a - m.a*b, m.d*a - m.b*b,
+    m.a*x + m.c*y + m.e, m.b*x + m.d*y + m.f);
+  const side = stamp.size/sheet.factor;
+  ctx.drawImage(stamp.sheet,stamp.x,stamp.y,stamp.size,stamp.size,
+    -side/2,baseline-stamp.base/sheet.factor-side/2,side,side);
+}
+
+// Default scene grid: collect all transformed letters into one small RGBA
+// image. Cache only the alpha of a letter; its tint can change every frame.
+const inkMasks = new Map(), inkColors = new Map();
+function inkMask(font, px, stroke, ch) {
+  const size = Math.max(4, Math.ceil(px));
+  const key = [font,size,stroke,ch].join("/");
+  let mask = inkMasks.get(key);
+  if (mask) return mask;
+  const n = Math.ceil(size*1.65)+4, center = n/2;
+  const ctx = canvasFor(n,n).getContext("2d",{willReadFrequently:true});
+  ctx.font = font.replace(/[\d.]+px/,size+"px");
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  const baseline = Math.round(center+size*.31);
+  if (stroke) {
+    ctx.lineWidth = stroke*size/parseFloat(font.match(/[\d.]+px/)[0]);
+    ctx.strokeText(ch,center,baseline);
+  }
+  ctx.fillText(ch,center,baseline);
+  const rgba=ctx.getImageData(0,0,n,n).data;
+  const alpha=new Uint8Array(n*n);
+  for(let i=0;i<alpha.length;i++)alpha[i]=rgba[4*i+3];
+  mask={n,alpha,baseline,size};
+  if(inkMasks.size>=1024)inkMasks.clear();
+  inkMasks.set(key,mask);
+  return mask;
+}
+function inkChannels(color) {
+  let rgb = inkColors.get(color);
+  if (!rgb) {
+    rgb = color[0]==="#" ? color.slice(1).match(/../g).map(v=>parseInt(v,16)) : color.match(/\d+/g).map(Number);
+    inkColors.set(color,rgb);
+  }
+  return rgb;
+}
+
+// Each visible region is convex. Fill its horizontal spans once per model
+// transform. No foreground hole can reveal a hidden face, even mid-glitch.
+function faceOwners(scene,m,scale,w,h) {
+  const owner = new Uint16Array(w*h);
+  for (const face of scene.surfaces) for (const region of face.regions) {
+    const pts=region.map(([x,y])=>[x*m.a*scale+m.e,y*m.d*scale+m.f]);
+    const ys=pts.map(p=>p[1]);
+    const end=Math.min(h,Math.ceil(Math.max(...ys)-.5));
+    for(let y=Math.max(0,Math.ceil(Math.min(...ys)-.5));y<end;y++){
+      let left=w,right=0;
+      for(let j=0;j<pts.length;j++){
+        const a=pts[j],b=pts[(j+1)%pts.length];
+        if((a[1]>y+.5)===(b[1]>y+.5))continue;
+        const x=a[0]+(b[0]-a[0])*(y+.5-a[1])/(b[1]-a[1]);
+        left=Math.min(left,x);right=Math.max(right,x);
+      }
+      if(right>left)owner.fill(face.order+1,y*w+Math.ceil(left-.5),y*w+Math.ceil(right-.5));
+    }
+  }
+  return owner;
+}
+const inkTargets = new WeakMap();
+function inkTarget(ctx,scene,scale) {
+  const {width:w,height:h}=ctx.canvas,m=ctx.getTransform();
+  if(w*h>500000||m.b||m.c||m.a<=0||m.d<=0)return null;
+  const key=[scene.id,w,h,m.a*scale,m.d*scale,m.e,m.f].join("/");
+  let target=inkTargets.get(ctx);
+  if(!target||target.key!==key){
+    const sheet=canvasFor(w,h),pen=sheet.getContext('2d');
+    target={key,w,h,sheet,pen,pixels:pen.createImageData(w,h),owner:faceOwners(scene,m,scale,w,h)};
+    inkTargets.set(ctx,target);
+  }
+  target.pixels.data.fill(0);
+  target.m=m;
+  const px=m.a*parseFloat(ctx.font.match(/[\d.]+px/)[0]);
+  if(target.font!==ctx.font||target.px!==px){
+    target.font=ctx.font;
+    target.px=px;
+    target.masks=new Map();
+  }
+  return target;
+}
+function compositeInk(ctx,target){
+  target.pen.putImageData(target.pixels,0,0);
+  ctx.save();ctx.resetTransform();ctx.drawImage(target.sheet,0,0);ctx.restore();
+}
+function plotInk(target,face,stroke,ch,color,x,y,baseline,angle,scale) {
+  const {m,w,h,owner,px}=target;
+  const pixels=target.pixels.data;
+  let masks=target.masks.get(stroke);
+  if(!masks)target.masks.set(stroke,masks=new Map());
+  let mask=masks.get(ch);
+  if(!mask)masks.set(ch,mask=inkMask(target.font,px,stroke,ch));
+  const {alpha,n,baseline:base,size}=mask;
+  const tint=inkChannels(color);
+  const cx=x*m.a+m.e-.5,cy=y*m.d+m.f-.5;
+  const ratio=size/(px*scale),a=Math.cos(angle)*ratio,b=Math.sin(angle)*ratio;
+  const offset=base-.5-baseline*m.d*size/px;
+  const r=Math.ceil(px*scale*.9)+1;
+  const endX=Math.min(w,Math.ceil(cx+r)),endY=Math.min(h,Math.ceil(cy+r));
+  for(let j=Math.max(0,Math.floor(cy-r));j<endY;j++){
+    const u0=(n-1)*.5+b*(j-cy),v0=offset+a*(j-cy);
+    for(let i=Math.max(0,Math.floor(cx-r));i<endX;i++){
+      const index=j*w+i;
+      if(owner[index]!==face)continue;
+      const u=u0+a*(i-cx),v=v0-b*(i-cx);
+      if(u<0||v<0||u>=n-1||v>=n-1)continue;
+      const p=u|0,q=v|0,k=q*n+p,fx=u-p,fy=v-q;
+      const opacity=(alpha[k]*(1-fx)+alpha[k+1]*fx)*(1-fy)
+        +(alpha[k+n]*(1-fx)+alpha[k+n+1]*fx)*fy;
+      if(opacity<.5)continue;
+      const d=index*4,weight=pixels[d+3]*(1-opacity/255),sum=weight+opacity;
+      pixels[d]=(tint[0]*opacity+pixels[d]*weight)/sum;
+      pixels[d+1]=(tint[1]*opacity+pixels[d+1]*weight)/sum;
+      pixels[d+2]=(tint[2]*opacity+pixels[d+2]*weight)/sum;
+      pixels[d+3]=sum;
+    }
+  }
+}
+</script>
 <script id="renderer-module">
 "use strict";
 // Palette order follows the surface ids in landscape.js.
@@ -1844,19 +2027,35 @@ function halo(ink){
   }
   return lightMaps.get(id);
 }
+const movingSheets = new Map();
+function movingFont(px){
+  // A finite set of raster sizes even during continuous wheel zoom.
+  const size=px<5?5:px<9?9:px<16?16:32;
+  if(!movingSheets.has(size)){
+    const font=size+'px "DejaVu Sans Mono",Consolas,monospace';
+    movingSheets.set(size,glyphAtlas(font,size,'middle'));
+  }
+  return {lookup:movingSheets.get(size),ratio:px/size};
+}
 function brush(g,cam,s){
   const {w,h,sx,sy,ox,oy}=cam,pal=tables[daylight];
   const [left,top,right,bottom]=cam.clip||[0,0,w,h];
-  let size=0;
+  const x0=(left-ox)/sx-.5,x1=(right-ox)/sx-.5;
+  const y0=(top-oy)/sy-.5,y1=(bottom-oy)/sy-.5;
+  const near=(x,y,r)=>x>=x0-r&&x<=x1+r&&y>=y0-r&&y<=y1+r;
+  const normal=movingFont(sy*1.14);
+  let size=0,scaled;
   g.textAlign='center';g.textBaseline='middle';
   function glyph(ch,x,y,ink,v,k=1){
     const u=ox+sx*(x+.5),b=oy+sy*(y+.5);
     if(u<left-sy||b<top-sy||u>right+sy||b>bottom+sy)return;
-    if(k!==size){
-      size=k;g.font=(sy*1.14*k).toFixed(2)+'px "DejaVu Sans Mono",Consolas,monospace';
+    if(k!==1&&k!==size){
+      size=k;scaled=movingFont(sy*1.14*k);
     }
-    g.fillStyle=pal[ink*16+clamp(round(v),1,15)];
-    g.fillText(ch,u,b);
+    const font=k===1?normal:scaled;
+    const stamp=font.lookup(ch,pal[ink*16+clamp(round(v),1,15)]);
+    const side=stamp.size*font.ratio;
+    g.drawImage(stamp.sheet,stamp.x,stamp.y,stamp.size,stamp.size,u-side/2,b-side/2,side,side);
   }
   function glow(x,y,r,alpha,ink){
     const u=ox+sx*(x+.5),b=oy+sy*(y+.5),R=r*sy*detail;
@@ -1872,7 +2071,7 @@ function brush(g,cam,s){
     g.fillRect(ox+x*sx,oy+y*sy,sx+.3,sy+.3);
     glyph(ch,x,y,FLAG,v);
   }
-  return {glyph,glow,visible,cloth};
+  return {glyph,glow,visible,cloth,near};
 }
 // A single projection at fixed resolution for all zoom levels. Never
 // switch the grid on drag or rebuild thousands of glyphs on pointerup.
@@ -1984,12 +2183,12 @@ function movingLayer(pen){
   const front=new Map(),halo=[];
   function offer(type,args,d){
     const x=round(args[1]),y=round(args[2]);
-    if(!pen.visible(x,y,d))return;
+    if(!pen.visible(x,y,d)||pen.near&&!pen.near(x,y,4))return;
     const index=y*W+x,old=front.get(index);
     if(!old||d>old.d)front.set(index,{type,args,d});
   }
   return {
-    visible:pen.visible,
+    visible:pen.visible,near:pen.near,
     glyph:(ch,x,y,ink,value,k,d)=>offer('glyph',[ch,x,y,ink,value,k],d),
     cloth:(ch,x,y,value,d)=>offer('cloth',[ch,x,y,value],d),
     glow(x,y,r,alpha,ink,d){halo.push({x,y,r,alpha,ink,d})},
@@ -2005,12 +2204,13 @@ function movingLayer(pen){
 }
 function sails(pen,s,t,weather){
   for(const [u,v,d] of s.mills){
+    if(!pen.near(u,v,38))continue;
     const angle=t*.32+windPhase(t)*(weather===2?.75:.18);
     for(let b=0;b<4;b++){
-      const a=angle+b*Math.PI/2;
+      const a=angle+b*Math.PI/2,c=cos(a),sn=sin(a);
       for(let i=0;i<32;i++)for(let j=0;j<(i>9?6:1);j++){
         const along=i*.148,across=j*.154;
-        const x=along*cos(a)-across*sin(a),y=along*sin(a)+across*cos(a);
+        const x=along*c-across*sn,y=along*sn+across*c;
         pen.glyph(j===0?'#':i%4?'=':'+',u+x*U,v+(x-2*y)*V,j?STONE:BARK,j?13:15,1,d+x+y);
       }
     }
@@ -2056,6 +2256,7 @@ function climate(pen,s,t,weather){
   // A crest arrives from the right, and passes canopy, stems and smoke together.
   function bend(u,v){return gale?force*(.76+.24*sin(u*.052+v*.019+travel*2.7)):0}
   for(const p of s.stems){
+    if(!pen.near(p.u,p.v,7))continue;
     const shift=bend(p.u,p.v),x=p.u+.36*sin(t*1.7+p.u*.1)-shift*3;
     if(visible(x,p.v,p.d+1.4)){
       glyph(p.flower?'*':shift>.35?'\\':'/',x,p.v-.7+.55*shift,p.flower?ICE:p.grain?GOLD:LEAF,p.flower?15:p.l+3);
@@ -2063,6 +2264,7 @@ function climate(pen,s,t,weather){
     }
   }
   for(const [x,y,d,rows,ink] of s.crowns){
+    if(!pen.near(x,y,10))continue;
     const lean=bend(x,y)*min(rows*.21,3.8)+.22*sin(t+x);
     for(let i=0;i<3;i++){
       const u=x-lean*(1-i/3);
@@ -2246,31 +2448,40 @@ function stockHouse(){
 }
 const layerSize=432;
 function modelPixels(){return houseScale*U*Math.SQRT2*cell*rasterHeight}
-function houseImage(asset,t){
+function houseImage(asset,t,level=0){
   const pixelsPerUnit=modelPixels();
   const step=asset.motion.playing?floor((t-asset.at)*15):0;
   let cache=houseLayers.get(asset);
-  if(cache?.step===step&&cache.light===daylight)return cache.images;
-  const images=cache?.images||[1,2,4].map(n=>canvasFor(layerSize/n,layerSize/n));
-  const image=images[0];
-  const ctx=image.getContext('2d'),model=scenes.House_01;
-  ctx.resetTransform();ctx.clearRect(0,0,layerSize,layerSize);
-  ctx.translate(layerSize/2,layerSize/2);
-  ctx.scale(pixelsPerUnit,pixelsPerUnit);
-  ctx.translate(-model.centerX,-model.centerY);
-  const scale=referenceHeight/(model.bounds.bottom-model.bounds.top)*asset.settings.resolution/100;
-  ctx.scale(1/scale,1/scale);
-  ctx.font=modelFont(asset.settings);
-  ctx.textAlign='center';ctx.textBaseline='alphabetic';
-  const playback={...asset.motion,time:asset.motion.time+step/15*asset.motion.speed};
-  objectPainter(ctx,{...asset,motion:playback},moonlight)(model,scale,measureGrid(ctx));
-  // Use the terrain's downsampling steps to avoid razor-sharp insets at distance.
-  for(let i=1;i<images.length;i++){
-    const c=images[i],g=c.getContext('2d');
-    g.clearRect(0,0,c.width,c.height);
-    g.drawImage(images[i-1],0,0,c.width,c.height);
+  if(!cache){
+    cache={images:[canvasFor(layerSize,layerSize)]};
+    houseLayers.set(asset,cache);
   }
-  houseLayers.set(asset,{images,step,light:daylight});
+  const {images}=cache;
+  if(cache.step!==step||cache.light!==daylight){
+    const image=images[0];
+    const ctx=image.getContext('2d'),model=scenes.House_01;
+    ctx.resetTransform();ctx.clearRect(0,0,layerSize,layerSize);
+    ctx.translate(layerSize/2,layerSize/2);
+    ctx.scale(pixelsPerUnit,pixelsPerUnit);
+    ctx.translate(-model.centerX,-model.centerY);
+    const scale=referenceHeight/(model.bounds.bottom-model.bounds.top)*asset.settings.resolution/100;
+    ctx.scale(1/scale,1/scale);
+    ctx.font=modelFont(asset.settings);
+    ctx.textAlign='center';ctx.textBaseline='alphabetic';
+    const playback={...asset.motion,time:asset.motion.time+step/15*asset.motion.speed};
+    paintModel(ctx,{...asset,motion:playback},moonlight,model,scale);
+    cache.step=step;
+    cache.light=daylight;
+    cache.level=0;
+  }
+  // Match terrain downsampling, but build only levels needed by this camera.
+  while(cache.level<level){
+    const i=cache.level+1,size=layerSize/(2**i);
+    const c=images[i]??=canvasFor(size,size),g=c.getContext('2d');
+    g.clearRect(0,0,size,size);
+    g.drawImage(images[i-1],0,0,size,size);
+    cache.level=i;
+  }
   return images;
 }
 function paintEdits(g,cam,s,t,animated){
@@ -2280,7 +2491,7 @@ function paintEdits(g,cam,s,t,animated){
     if(asset.motion.playing!==animated)continue;
     if(!slot.runs.length||ox+slot.right*sx<0||oy+slot.bottom*sy<0||
        ox+slot.left*sx>w||oy+slot.top*sy>h)continue;
-    const image=houseImage(asset,t)[rasterLevel(sy)];
+    const level=rasterLevel(sy),image=houseImage(asset,t,level)[level];
     const unit=slot.k*sx,size=layerSize*unit/modelPixels();
     const x=ox+(slot.u+.5)*sx+model.centerX*unit-size/2;
     const y=oy+(slot.v+.5)*sy+model.centerY*unit-size/2;
@@ -2323,7 +2534,10 @@ const surfaceGlyphFill = 0.88;
 const partsState = createMaterialState(objects);
 let selectedPart = null;
 
+const fontMetrics = new Map();
 function measureGrid(context) {
+  const font = context.font;
+  if (fontMetrics.has(font)) return fontMetrics.get(font);
   const metrics = context.measureText("M");
   const glyphs = new Set(
     Object.values(baseMaterials).map(material => material.glyphs).join("")
@@ -2337,11 +2551,13 @@ function measureGrid(context) {
   const ascent = Math.max(...glyphMetrics.map(glyph => glyph.actualBoundingBoxAscent));
   const descent = Math.max(...glyphMetrics.map(glyph => glyph.actualBoundingBoxDescent));
 
-  return {
+  const grid = {
     cellWidth: Math.ceil(2 * halfCellWidth),
     cellHeight: Math.ceil(Math.max(fontSize * 1.15, ascent + descent)),
     baselineOffset: (ascent - descent) / 2,
   };
+  fontMetrics.set(font,grid);
+  return grid;
 }
 
 // Renderer — отрисовка
@@ -2355,7 +2571,23 @@ const scenes = Object.fromEntries(objects.map(object => {
 // A painter owns its state. Rendering one snapshot cannot mutate another
 // house, the editor, or an in-progress GIF.
 const projectedGrids = new WeakMap();
-function objectPainter(context, { settings, partsState, motion }, tint) {
+function objectPainter(context, { settings, partsState, motion }, tint, pass = "full", ink = null) {
+  let matrix, sheet, owner, stroke;
+  function selectFace(face) {
+    if (pass === "full") return true;
+    const moving = motion.mode !== "material" || hasEffects(partsState[settings.object][face.part]);
+    return moving === (pass === "moving");
+  }
+  function prepareStamps(face) {
+    if (pass !== "moving") return;
+    if (ink) {
+      owner = face.order + 1;
+      stroke = tint ? (face.part === "windows" ? .85 : .39) : 0;
+      return;
+    }
+    matrix = context.getTransform();
+    sheet = materialSheet(context.font, tint ? (face.part === "windows" ? .85 : .39) : 0);
+  }
   function glyphStyle(objectId, face) {
     const material = resolveMaterial(face, partsState[objectId][face.part], settings.characterSet, settings.density);
     if (objectId === "House_01") {
@@ -2389,7 +2621,16 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
 
     const centerX = x + glyph.dx * columnStep;
     const centerY = y + glyph.dy * rowStep;
-    context.fillStyle = tint ? tint(style.part, glyph.color, style.tone, column, row) : glyph.color;
+    const color = tint ? tint(style.part, glyph.color, style.tone, column, row) : glyph.color;
+    if (ink) {
+      plotInk(ink,owner,stroke,glyph.text,color,centerX,centerY,baselineOffset,glyph.rotation,glyph.scale);
+      return 1;
+    }
+    if (sheet) {
+      stampGlyph(context,sheet,matrix,glyph.text,color,centerX,centerY,baselineOffset,glyph.rotation,glyph.scale);
+      return 1;
+    }
+    context.fillStyle = color;
     if (tint) {
       // Fine strokes must survive downsampling, especially the linear set.
       context.strokeStyle = context.fillStyle;
@@ -2429,8 +2670,10 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
       cellHeight = pitch / cell;
     }
     const key = [scale, cellWidth, cellHeight].join("/");
-    let grid = projectedGrids.get(surfaces);
-    if (!grid || grid.key !== key) {
+    let grids = projectedGrids.get(surfaces);
+    if (!grids) projectedGrids.set(surfaces, grids = new Map());
+    let grid = grids.get(key);
+    if (!grid) {
       const cellsByFace = new Map();
       let potential = 0;
 
@@ -2448,18 +2691,20 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
       }
 
       grid = { key, cellsByFace, potential };
-      projectedGrids.set(surfaces, grid);
+      if (grids.size >= 8) grids.delete(grids.keys().next().value);
+      grids.set(key, grid);
     }
     const { cellsByFace, potential } = grid;
     let drawn = 0;
     for (const [face, cells] of cellsByFace) {
+      if (!selectFace(face)) continue;
       const style = glyphStyle(id, face);
-      context.save();
-      clipToFace(face, scale);
+      if (!ink) { context.save();clipToFace(face, scale); }
+      prepareStamps(face);
       for (const [column, row, x, y] of cells) {
         drawn += drawCell(style, column, row, x, y, cellWidth, cellHeight, baselineOffset, x / scale, y / scale);
       }
-      context.restore();
+      if (!ink) context.restore();
     }
     return { potential, drawn };
   }
@@ -2469,6 +2714,7 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
     let drawn = 0;
 
     for (const face of surfaces) {
+      if (!selectFace(face)) continue;
       const style = glyphStyle(id, face);
       const [x, y] = face.grid.origin.map(value => value * scale);
       const [ux, uy] = face.grid.along.map(value => value * scale);
@@ -2486,17 +2732,12 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
       context.save();
       clipToFace(face, scale);
       context.transform(ux / localWidth, uy / localWidth, vx / localHeight, vy / localHeight, x, y);
-      for (let row = 0; row < rows; row++) {
-        const v = (row + 0.5) / rows;
-        for (let column = 0; column < columns; column++) {
-          const u = (column + 0.5) / columns;
-          const centerX = (x + u * ux + v * vx) / scale;
-          const centerY = (y + u * uy + v * vy) / scale;
-          if (nearestFace(surfaces, centerX, centerY) !== face) continue;
-          potential++;
-          drawn += drawCell(style, column, row, (column + 0.5) * columnStep, (row + 0.5) * rowStep,
-            columnStep, rowStep, baselineOffset, centerX, centerY);
-        }
+      prepareStamps(face);
+      const positions = surfaceSamples(face,surfaces,scale,columns,rows,x,y,ux,uy,vx,vy);
+      potential += positions.length;
+      for (const [column,row,centerX,centerY] of positions) {
+        drawn += drawCell(style, column, row, (column + 0.5) * columnStep, (row + 0.5) * rowStep,
+          columnStep, rowStep, baselineOffset, centerX, centerY);
       }
       context.restore();
     }
@@ -2506,6 +2747,68 @@ function objectPainter(context, { settings, partsState, motion }, tint) {
   const renderers = { screen: renderScreenGrid, surface: renderSurfaceGrid };
 
   return renderers[settings.mode];
+}
+
+// A surface sample belongs to the nearest solid face, even when its glyph disappears.
+const sampleCache = new WeakMap();
+function surfaceSamples(face,surfaces,scale,columns,rows,x,y,ux,uy,vx,vy) {
+  let cache = sampleCache.get(face);
+  if (!cache) sampleCache.set(face,cache=new Map());
+  const key = [scale,columns,rows].join("/");
+  if (cache.has(key)) return cache.get(key);
+  const positions = [];
+  for (let row = 0; row < rows; row++) {
+    const v = (row + .5)/rows;
+    for (let column = 0; column < columns; column++) {
+      const u = (column + .5)/columns;
+      const a = (x + u*ux + v*vx)/scale, b = (y + u*uy + v*vy)/scale;
+      if (nearestFace(surfaces,a,b) === face) positions.push([column,row,a,b]);
+    }
+  }
+  if (cache.size >= 8) cache.delete(cache.keys().next().value);
+  cache.set(key,positions);
+  return positions;
+}
+
+// Preview, map and GIF use independent targets. Time is deliberately absent
+// from the static key. Editing any part or changing illumination invalidates it.
+const fixedSurfaces = new WeakMap();
+function paintModel(ctx, asset, tint, scene, scale) {
+  const metrics = measureGrid(ctx);
+  const { motion, settings, partsState } = asset;
+  if (motion.mode === "off" ||
+      (motion.mode === "material" && !Object.values(partsState[scene.id]).some(hasEffects))) {
+    return objectPainter(ctx,asset,tint)(scene,scale,metrics);
+  }
+  const parts = Object.values(partsState[scene.id]);
+  let count = 0;
+  if (motion.mode === "material" && parts.some(part=>!hasEffects(part))) {
+    const {width,height} = ctx.canvas;
+    const m = ctx.getTransform();
+    const key = JSON.stringify([settings,parts,!!tint,daylight,width,height,scale,ctx.font,m.a,m.b,m.c,m.d,m.e,m.f]);
+    let cache = fixedSurfaces.get(ctx);
+    if (!cache || cache.key !== key) {
+      const image = canvasFor(width,height), g = image.getContext('2d');
+      g.setTransform(m.a,m.b,m.c,m.d,m.e,m.f);
+      g.font = ctx.font;
+      g.textAlign = ctx.textAlign;
+      g.textBaseline = ctx.textBaseline;
+      const stats = objectPainter(g,asset,tint,"fixed")(scene,scale,metrics);
+      cache = {key,image,stats};
+      fixedSurfaces.set(ctx,cache);
+    }
+    ctx.save();ctx.resetTransform();ctx.drawImage(cache.image,0,0);ctx.restore();
+    count = cache.stats.drawn;
+    if (settings.mode === "surface") {
+      const moving = objectPainter(ctx,asset,tint,"moving")(scene,scale,metrics);
+      return {potential:moving.potential+cache.stats.potential,drawn:count+moving.drawn};
+    }
+  }
+  const ink = settings.mode === "screen" ? inkTarget(ctx,scene,scale) : null;
+  const result = objectPainter(ctx,asset,tint,"moving",ink)(scene,scale,metrics);
+  if (ink) compositeInk(ctx,ink);
+  result.drawn += count;
+  return result;
 }
 
 function render() {
@@ -2545,9 +2848,8 @@ function drawScene(width, height) {
   context.textAlign = "center";
   context.textBaseline = "alphabetic";
 
-  const metrics = measureGrid(context);
   const tint = settings.object === "House_01" && scenePalette ? moonlight : null;
-  return objectPainter(context, { settings, partsState, motion }, tint)(scene, scale, metrics);
+  return paintModel(context, { settings, partsState, motion }, tint, scene, scale);
 }
 
 // Controls — управление
