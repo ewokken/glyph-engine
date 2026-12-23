@@ -22,17 +22,17 @@ const characterSets = {
 };
 
 const materialFields = {
-  density:       { label: "Local Density", max: 200, initial: 100 },
-  brightness:    { label: "Base Brightness", max: 200, initial: 100 },
-  densityField:  { label: "Density Field", max: 100, initial: 0 },
-  distortion:    { label: "Grid Distortion", max: 100, initial: 0 },
-  clusters:      { label: "Character Clusters", max: 100, initial: 0 },
-  jitter:        { label: "Jitter", max: 100, initial: 0 },
-  scale:         { label: "Scale Variation", max: 100, initial: 0 },
-  rotation:      { label: "Rotation Variation", max: 100, initial: 0 },
-  variation:     { label: "Brightness Variation", max: 100, initial: 0 },
-  shift:         { label: "Data Shift", max: 100, initial: 0 },
-  fragmentation: { label: "Fragmentation", max: 100, initial: 0 },
+  density:       { label: "Плотность", max: 200, initial: 100 },
+  brightness:    { label: "Яркость", max: 200, initial: 100 },
+  densityField:  { label: "Неравномерность", max: 100, initial: 0 },
+  distortion:    { label: "Искажение сетки", max: 100, initial: 0 },
+  clusters:      { label: "Группы символов", max: 100, initial: 0 },
+  jitter:        { label: "Смещение", max: 100, initial: 0 },
+  scale:         { label: "Разброс размера", max: 100, initial: 0 },
+  rotation:      { label: "Поворот", max: 100, initial: 0 },
+  variation:     { label: "Разброс яркости", max: 100, initial: 0 },
+  shift:         { label: "Сдвиг строк", max: 100, initial: 0 },
+  fragmentation: { label: "Распад", max: 100, initial: 0 },
 };
 const materialDefaults = {
   characterSet: "inherit",
@@ -89,11 +89,6 @@ function resolveGlyphs(materialName, material, globalSet) {
   return characterSets[set] || baseMaterials[materialName].glyphs;
 }
 
-function roofGlyphsForExport(state, settings, part) {
-  if (settings.object !== "House_01" || part !== "roof") return null;
-  return resolveGlyphs("roof", state[settings.object].roof, settings.characterSet);
-}
-
 function resolveMaterial(face, material, globalSet, globalDensity) {
   const base = baseMaterials[face.material];
   const color = base.colors?.[face.tone] || base.color;
@@ -109,7 +104,7 @@ function resolveMaterial(face, material, globalSet, globalDensity) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createMaterialState, selectedMaterials, commonMaterialValue, setMaterialValue,
-    resetMaterials, applyEffectPreset, resolveMaterial, roofGlyphsForExport, materialDefaults, effectPresets,
+    resetMaterials, applyEffectPreset, resolveMaterial, materialDefaults, effectPresets,
   };
 }
 

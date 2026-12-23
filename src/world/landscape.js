@@ -1,5 +1,5 @@
 "use strict";
-const W=504,H=156,C=W/2,cell=.64,TAU=Math.PI*2;
+const detail=2,W=504*detail,H=156*detail,C=W/2,cell=.64,TAU=Math.PI*2;
 const {floor,round,abs,min,max,cos,sin,exp,pow,sqrt,hypot}=Math;
 const clamp=(a,b=0,c=1)=>max(b,min(c,a));
 const mix=(a,b,u)=>a+(b-a)*u;
@@ -22,8 +22,8 @@ const gateZ=6,homeZ=35,deck=2;
 const WEST_COTTAGE='cottage-west';
 // Same orthogonal basis as House_01. X and Z span the floor, Y is up.
 // One common scale and a correction for the non-square character cell.
-const U=3.25,V=U*cell/sqrt(3),origin=85;
-function project(x,y,z){
+const U=3.25*detail,V=U*cell/sqrt(3),origin=85*detail;
+function worldPoint(x,y,z){
   return [C+(x-z)*U,origin+(x+z-2*y)*V,x+y+z];
 }
 function onPlane(u,v,y){
@@ -70,14 +70,28 @@ function geography(seed){
     heights[(z+80)*161+x+80]=h;
     land[(z+80)*161+x+80]=BLOCK;
     if(edge>2&&rng()<.135+.09*sin(x*.3+z*.12)){
-      const [u,v]=project(x,h,z);
+      const [u,v]=worldPoint(x,h,z);
       if(u>0&&u<W&&v>0&&v<H+16)woods.push({x,z,base:h,h:rng(2,7)});
     }
   }
-  // Both phases read the same map. Plain records also survive the Worker handoff.
-  const west={id:WEST_COTTAGE,type:'cottage',x:-8.2,z:.3,baseY:2.45};
-  const buildings={[west.id]:west};
-  return {seed,type,shore,phase,land,heights,woods,features,refuges,buildings};
+  // Building placement has its own stream, independent of raster resolution.
+  const buildings={},placement=randomStream(seed*719);
+  function add(id,name,x,z,baseY=2.45){
+    buildings[id]={id,name,x,z,baseY,type:'House_01'};
+  }
+  add(WEST_COTTAGE,'Западный дом',-8.2,.3);
+  add('cottage-east','Восточный дом',8.2,.3);
+  if(type!==1){
+    add('north-west','Северо-западный дом',-9,-13);
+    add('north-east','Северо-восточный дом',9,-13);
+  }
+  const islands=[[-32,-5,'Маяк'],[30,-13,'Утёс'],[30,12,'Гавань']].map(([x,z,title],i)=>{
+    const base=type===3?placement(4,7):placement(1,2.4);
+    add('island-'+i+'-a',title+' · 01',x-2,z+1,base);
+    add('island-'+i+'-b',title+' · 02',x+3,z-3,base);
+    return {x,z,base};
+  });
+  return {seed,type,shore,phase,land,heights,woods,features,refuges,buildings,islands};
 }
 function ground(map,x,z){
   x=round(x);z=round(z);
@@ -88,12 +102,12 @@ function ground(map,x,z){
 const style=(ch,v,ink)=>ch.charCodeAt(0)|(clamp(round(v),1,15)<<8)|(ink<<12);
 const STONE=0,ROOF=1,ICE=2,GOLD=3,LEAF=4,LAKE=5,FLAG=6,SOIL=7,
       MAGIC=8,FOAM=9,SLATE=10,BARK=11,INK=12,RUNE=13;
-function world(map,dark){
+function world(map){
   const {seed,type}=map,r=randomStream(seed),pick=s=>s[floor(r()*s.length)];
   const cells=new Uint16Array(W*H),depth=new Float32Array(W*H).fill(-999);
   const wet=new Uint8Array(W*H),mirror=new Uint16Array(W*H);
   const crowns=[],chimneys=[],flags=[],lights=[],stems=[],spray=[],embers=[],spires=[];
-  const voidEye=project(1,15,-9);
+
   const put=(u,v,d,ch,l,m)=>{
     u=round(u);v=round(v);
     if(u<0||u>=W||v<0||v>=H)return;
@@ -102,13 +116,13 @@ function world(map,dark){
     depth[i]=d;cells[i]=ch===' '?0:style(ch,l,m);wet[i]=0;
   };
   function light(x,y,z,size,strength,ink=GOLD){
-    const [u,v,d]=project(x,y,z);lights.push({u,v,d,size,strength,ink});
+    const [u,v,d]=worldPoint(x,y,z);lights.push({u,v,d,size,strength,ink});
   }
   // Rasterise planar faces in local face coordinates; interpolate true depth
   // before choosing a glyph. Reproject submerged mirror geometry into the lake.
   function face(A,B,D,material,triangle=false,reflect=true){
     for(let pass=0;pass<=(reflect?1:0);pass++){
-      const vertex=p=>project(p[0],pass?-p[1]:p[1],p[2]);
+      const vertex=p=>worldPoint(p[0],pass?-p[1]:p[1],p[2]);
       const [x,y,d]=vertex(A),b=vertex(B),c=vertex(D);
       const bx=b[0]-x,by=b[1]-y,cx=c[0]-x,cy=c[1]-y;
       const det=bx*cy-cx*by;
@@ -161,7 +175,7 @@ function world(map,dark){
     const l=glint?14:r(5,12)+sin(gx*.4+gz*.25)*2;
     const ch=glint?'=':m===SOIL?pick('+:=-_.'):pick('/\\i|v;.w');
     put(u,v,gx+gz+deck,ch,l,m);
-    if(m===LEAF&&r()<.064)stems.push({u,v,d:gx+gz+deck,l,flower:r()<.22});
+    if(m===LEAF&&r()<.064/(detail*detail))stems.push({u,v,d:gx+gz+deck,l,flower:r()<.22});
   }
   // Wet edges are derived from the same world elevations as the cliffs.
   for(let v=0;v<H;v++)for(let u=0;u<W;u++){
@@ -175,7 +189,7 @@ function world(map,dark){
     const l=x-w/2,q=x+w/2,j=z-b/2,f=z+b/2,top=base+h;
     for(let side=0;side<2;side++){
       const length=side?b:w;
-      const detail=(a,k,u,v)=>{
+      const masonry=(a,k,u,v)=>{
         const col=floor(a*length*3.2),row=floor((1-k)*h*2.35);
         const tone=(side?6.6:12.3)+r(-1.6,1.6)-1.5*(1-k);
         if(kind==='rock')return style(pick('|!:/\\#.%'),tone*.73+sin(col*.37)*2,SOIL);
@@ -188,84 +202,61 @@ function world(map,dark){
           const bright=(floor(col/6)+floor(row/8)*3+round(x+z))%5!==0;
           return style(row%8===2?'^':row%8===6?'U':'#',bright?15:3,bright?GOLD:STONE);
         }
-        if(kind==='house'&&(col%7===1||row%5===1))return style('#',13,BARK);
         return style(row%2?pick(':+%#'):pick('_=-:'),tone,STONE);
       };
-      face(side?[q,base,f]:[l,base,f],side?[q,base,j]:[q,base,f],side?[q,top,f]:[l,top,f],detail);
+      face(side?[q,base,f]:[l,base,f],side?[q,base,j]:[q,base,f],side?[q,top,f]:[l,top,f],masonry);
     }
     face([l,top,j],[q,top,j],[l,top,f],(a,k)=>style(pick(kind==='wood'?'_-|=':'%#+:-'),r(10,15),kind==='wood'?SOIL:STONE),false,false);
   }
-  function roof(x,z,y,w,b,h,gable,glyphs='/#xX:'){
+  function roof(x,z,y,w,b,h,gable){
     const l=x-w/2,q=x+w/2,j=z-b/2,f=z+b/2;
     const tile=side=>(a,k,u,v)=>style(k<.07?'=':a<.05||a+k>.96?(side?'\\':'/'):pick(side?'/\\:x':'+xX/#'),(side?6:13.6)+r(-2,2)+((floor(k*h*2)%4===0)?2:0),ROOF);
     if(gable){
       face([l,y,f],[q,y,f],[x,y+h,f],(a,k)=>style(a<.1||a+k>.9?'#':pick('+=|%'),12,BARK),true);
-      // One pick per interior tile. The lake reads only light and ink from the mirror.
-      face([q,y,f],[q,y,j],[x,y+h,f],(a,k)=>style(k<.04||k>.95?'=':pick(glyphs),r(7,13),ROOF));
+      face([q,y,f],[q,y,j],[x,y+h,f],(a,k)=>style(k<.04||k>.95?'=':pick('/#xX:'),r(7,13),ROOF));
     }else{
       face([l,y,f],[q,y,f],[x,y+h,z],tile(false),true);
       face([q,y,f],[q,y,j],[x,y+h,z],tile(true),true);
     }
   }
   function pine(x,z,base,h,far=false){
-    const [u,v,d]=project(x,base,z);
-    const rows=round(h*2.4);
-    const sway=!far||rows>11;
-    if(sway)crowns.push([round(u),round(v-rows),d+rows/2.4+.25,rows,far?SLATE:LEAF]);
+    const [u,v,d]=worldPoint(x,base,z);
+    const rows=round(h*2.4*detail);
+    const sway=!far||rows>11*detail;
+    if(sway)crowns.push([round(u),round(v-rows),d+rows/(2.4*detail)+.25,rows,far?SLATE:LEAF]);
     for(let i=sway?3:0;i<rows;i++){
       const w=floor(i*.39*(.59+.42*((i%5)/4)));
       for(let j=-w;j<=w;j++){
         const rim=abs(j)===w;
-        put(u+j,v-rows+i,d+(rows-i)/2.4+.25,j===0?'|':rim?(j<0?'/':'\\'):pick('v/:i\\'),rim&&j<0?(far?11:13):r(3,7),far?SLATE:LEAF);
+        put(u+j,v-rows+i,d+(rows-i)/(2.4*detail)+.25,j===0?'|':rim?(j<0?'/':'\\'):pick('v/:i\\'),rim&&j<0?(far?11:13):r(3,7),far?SLATE:LEAF);
       }
     }
     put(u,v,d+.1,'|',9,BARK);
   }
   function tower(x,z,base,w,h,top,flag=false){
-    if(dark&&top>4){
-      const gap=r(1.7,3.8);
-      block(x,z,base,w,w,h*.46,'tower');
-      base+=h*.46+gap;h*=.47;
-      x+=r(-1.3,1.3);
-      spires.push(project(x,base,z));
-    }
     block(x,z,base,w,w,h,'tower');
     block(x,z,base+h-.65,w+.64,w+.64,.7,'rampart');
     roof(x,z,base+h+.05,w+1,w+1,top,false);
     const peak=base+h+top+.05;
     if(flag){
-      const [u,v,d]=project(x,peak,z);
-      const n=min(8,max(4,round(v)-4));
+      const [u,v,d]=worldPoint(x,peak,z);
+      const n=min(8*detail,max(4*detail,round(v)-4*detail));
       for(let k=0;k<=n;k++)put(u,v-k,d+k/(2*V)+.25,'|',15,ICE);
       flags.push({u:round(u),v:round(v)-n,d:d+n/(2*V)+.25});
     }
     light(x,base+h*.7,z+w/2,5,.25);
   }
-  function cottage(x,z,h,roofGlyphs){
-    block(x,z,h,5,4,3.3,'house');
-    roof(x,z,h+3.3,5.7,4.7,3.1,true,roofGlyphs);
-    block(x+1.35,z-.85,h+4.3,.77,.8,1.95,'rampart');
-    chimneys.push(project(x+1.35,h+6.25,z-.85));
-    light(x-1,h+1.5,z+2,3,.46);
-  }
   for(const p of map.woods)pine(p.x,p.z,p.base,p.h,true);
   // Outer settlements, stepped masonry and a traversable raised causeway.
-  for(const [x,z] of [[-32,-5],[30,-13],[30,12]]){
-    const base=type===3?r(4,7):r(1,2.4);
-    if(dark){
-      // Fragments hover independently. Their undersides trail lost characters.
-      for(let j=0;j<6;j++){
-        const a=x+r(-7,7),b=z+r(-6,6),alt=r(2,7);
-        block(a,b,alt,3.8,3.8,1.4,'rock');
-        block(a,b,alt+1.4,1.6,1.6,r(1,7),'tower');
-        spires.push(project(a,alt,b));
-      }
-      continue;
-    }
+  for(const {x,z,base} of map.islands){
     block(x,z,-.2,13,12,base+.2,'rock');
-    if(type===3)spires.push(project(x,base,z));
-    cottage(x-2,z+1,base);cottage(x+3,z-3,base);
-    for(let i=0;i<5;i++)pine(x+r(-6,6),z+r(-5,5),base,r(3,8));
+    if(type===3)spires.push(worldPoint(x,base,z));
+
+    // Keep trees behind the houses and away from their foundations.
+    for(let i=0;i<5;i++){
+      const tx=x+r(-6,-4.75),tz=z+r(-5,4);
+      pine(tx,tz,base,r(3,8));
+    }
     if(type===2&&x>0)tower(x+4,z+3,base,3.8,6,5,true);
   }
   for(const p of map.features)pine(p.x,p.z,deck,p.h);
@@ -283,10 +274,10 @@ function world(map,dark){
     while(z> -58&&heightAt(x,z)<2)z--;
     const h=heightAt(x,z);
     if(h>=2){
-      const [u,v,d]=project(x,h,z);
+      const [u,v,d]=worldPoint(x,h,z);
       falls.push([u,v,d,h]);
-      for(let j=0;j<h*2.4+2;j++)for(let i=-3;i<=3;i++)
-        put(u+i,v+j,d-j/2.4+.6,pick('!|l:.'),r(7,13),FOAM);
+      for(let j=0;j<h*2.4*detail+2;j++)for(let i=-3*detail;i<=3*detail;i++)
+        put(u+i,v+j,d-j/(2.4*detail)+.6,pick('!|l:.'),r(7,13),FOAM);
     }
   }
   block(0,-9,0,31,30,2,'rock');
@@ -298,14 +289,7 @@ function world(map,dark){
     for(let j=0;j<12;j++)block(s*14,3-j*2.15,5.25,1.3,1,.75,'rampart');
     tower(s*13.4,4,2.45,4.2,r(5.2,7.3),4.6,true);
     tower(s*13,-20,2.45,4.5,6.8,5.2);
-    // Keep this draw between the towers and rear houses to preserve the RNG stream.
-    if(s<0){
-      const {x,z,baseY,roofGlyphs}=map.buildings[WEST_COTTAGE];
-      cottage(x,z,baseY,roofGlyphs);
-    }else cottage(8.2,.3,2.45);
-    if(type!==1)cottage(s*9,-13,2.45);
   }
-  if(!dark){
     if(type===0){
       block(0,-9,2.45,14,13,6,'tower');
       tower(0,-12,8.45,7.2,7.3,6.7,true);
@@ -321,21 +305,11 @@ function world(map,dark){
     }else{
       for(const s of [-1,1]){
         block(s*7,-10,7,8,8,1.8,'rock');
-        spires.push(project(s*7,7,-10));
+        spires.push(worldPoint(s*7,7,-10));
         tower(s*7,-10,8.8,5,6,6,true);
       }
       tower(0,-3,2.45,5,4.7,4.3);
     }
-  }else{
-    // Fractured pylons surround the breach. The organism occupies the keep.
-    for(const s of [-1,1]){
-      tower(s*10,-8,2.45,4.4,8,4.8,true);
-      for(let i=0;i<4;i++){
-        const x=s*(4+i*2.4),z=-5+i;
-        block(x,z,2.45,1.7,1.7,r(3,7),'rock');
-      }
-    }
-  }
   block(0,4.2,2,7.5,3.6,5.7,'gate');
   roof(0,4.2,7.7,8.3,4.4,3.6,true);
   light(0,4.1,6.2,7,.82);
@@ -344,8 +318,9 @@ function world(map,dark){
     const x=s*2.35;
     block(x,z,0,.52,.52,3.45,'wood');
     light(x,3.6,z,3.4,.63);
-    put(...project(x,3.6,z),'*',15,GOLD);
+    put(...worldPoint(x,3.6,z),'*',15,GOLD);
   }
+  const houses=placeHouses(map,{cells,depth,wet,chimneys,lights});
   // Fragment the inverted surface normals into horizontal glints.
   for(let i=0;i<wet.length;i++){
     if(!wet[i])continue;
@@ -355,17 +330,17 @@ function world(map,dark){
       const ink=ref>>12;
       cells[i]=style(pick('_~-=+'),((ref>>8)&15)*.85+r(-2,2),ink===GOLD?GOLD:LAKE);
     }
-    if(r()<.027)spray.push([u,v,ref>>12===GOLD?GOLD:FOAM]);
+    if(r()<.027/(detail*detail))spray.push([u,v,ref>>12===GOLD?GOLD:FOAM]);
   }
-  for(let i=0;i<53;i++)embers.push([r(32,W-32),r(40,134),r(0,TAU)]);
+  for(let i=0;i<53;i++)embers.push([r(32*detail,W-32*detail),r(40*detail,134*detail),r(0,TAU)]);
   const wells=[];
   for(const [x,y] of [[109,78],[340,120],[447,102]]){
     let best=Infinity,point;
     for(const [u,v] of spray){
-      const dist=hypot((u-x)*cell,v-y);
+      const dist=hypot((u-x*detail)*cell,v-y*detail);
       if(dist<best){point=[u,v,depth[u+W*v]];best=dist}
     }
     if(point)wells.push(point);
   }
-  return {seed,type,dark,cells,wet,depth,wells,falls,crowns,chimneys,flags,lights,stems,spray,embers,spires,voidEye,focus:round(voidEye[0])};
+  return {seed,type,houses,cells,wet,depth,wells,falls,crowns,chimneys,flags,lights,stems,spray,embers,spires};
 }

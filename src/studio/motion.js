@@ -2,8 +2,8 @@
 
 // Only the current glyph is changed. Material settings stay editable during playback.
 const motion = { mode: "instability", time: 0, speed: 1, playing: false };
-function animateGlyph(g, style, col, row, x, y) {
-  const { mode, time: t } = motion;
+function animateGlyph(g, style, col, row, x, y, playback = motion, seedValue = settings.seed) {
+  const { mode, time: t } = playback;
   if (!t || mode === "off") return g;
   const mix = mode === "instability";
   const key = gridKey(style.effectSeed, col, row);
@@ -53,7 +53,7 @@ function animateGlyph(g, style, col, row, x, y) {
   if (mode === "glitch" || mix) {
     const interval = mix ? 2.85 : 1.32;
     const event = Math.floor(t / interval);
-    const seed = hash32(settings.seed ^ Math.imul(event + 1, 0x85ebca77));
+    const seed = hash32(seedValue ^ Math.imul(event + 1, 0x85ebca77));
     const age = t - event * interval - 0.1 - (interval - 0.5) * seed / uint32Range;
     if (age >= 0 && age < 0.29) {
       const cx = 0.24 * sampleSigned(seed, 17);

@@ -1,5 +1,6 @@
 """Verify clean builds, offline scripts and Worker inputs without a browser."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -14,27 +15,30 @@ class BuildTest(unittest.TestCase):
             project = Path(tmp) / "clean copy"
             for folder in ("src", "tools"):
                 shutil.copytree(root / folder, project / folder)
-            pages = {"index.html": "editor.html", "editor.html": "./index.html"}
+            pages = ("index.html", "editor.html")
             for page in pages:
                 shutil.copy(root / page, project)
             command = [sys.executable, project / "tools/bundle.py"]
             subprocess.run(command, cwd=tmp, check=True)
             first = {}
-            for page, target in pages.items():
+            for page in pages:
                 output = project / "dev" / page
                 first[page] = output.read_bytes()
                 text = first[page].decode("utf-8")
-                self.assertIn(f'href="{target}"', text)
-                shared = (project / "src/shared/roof.js").read_text(encoding="utf-8")
-                self.assertEqual(text.count(shared), 1)
+                self.assertEqual('data-edit="1"' in text, page == "editor.html")
+                ids = re.findall(r' id="([^"]+)"', text)
+                self.assertEqual(len(ids), len(set(ids)))
+                for name in ("studio", "target", "apply", "view", "preview", "undo"):
+                    self.assertIn(name, ids)
+                for name in ("tear", "event", "export-roof", "roof-transfer"):
+                    self.assertNotIn(name, ids)
+                self.assertNotIn("KeyF", text)
+                self.assertNotIn("makeRift", text)
                 self.assertNotIn('rel="stylesheet"', text)
                 self.assertNotRegex(text, r"<script[^>]*\bsrc=")
-                if page == "index.html":
-                    for name in ("landscape", "renderer"):
-                        code = (project / "src/world" / (name + ".js")).read_text(encoding="utf-8")
-                        self.assertIn(f'<script id="{name}-module">\n{code}</script>', text)
-                folder = "world" if page == "index.html" else "studio"
-                for source in (project / "src" / folder).glob("*"):
+                for name in ("geometry", "objects", "landscape", "houses", "renderer"):
+                    self.assertIn(f'{name}-module', ids)
+                for source in (project / "src").rglob("*"):
                     if source.suffix in (".js", ".css"):
                         self.assertEqual(text.count(source.read_text(encoding="utf-8")), 1, source)
             subprocess.run(command, cwd=project, check=True)

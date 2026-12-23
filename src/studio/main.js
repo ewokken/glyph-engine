@@ -17,39 +17,6 @@ const surfaceGlyphFill = 0.88;
 const partsState = createMaterialState(objects);
 let selectedPart = null;
 
-function glyphStyle(objectId, face) {
-  const material = resolveMaterial(face, partsState[objectId][face.part], settings.characterSet, settings.density);
-  const style = prepareGlyphs(objectId, face.id, settings.seed, material);
-  style.part = face.part;
-  return style;
-}
-
-function drawCell(style, column, row, x, y, columnStep, rowStep, baselineOffset, worldX, worldY) {
-  let glyph = computeGlyph(style, column, row);
-  if (glyph && motion.time) {
-    const scene = scenes[settings.object];
-    const height = scene.bounds.bottom - scene.bounds.top;
-    glyph = animateGlyph(glyph, style, column, row, (worldX - scene.centerX) / height,
-      (worldY - scene.bounds.top) / height);
-  }
-  if (!glyph) return 0;
-
-  const centerX = x + glyph.dx * columnStep;
-  const centerY = y + glyph.dy * rowStep;
-  context.fillStyle = glyph.color;
-  if (glyph.rotation === 0 && glyph.scale === 1) {
-    context.fillText(glyph.text, centerX, centerY + baselineOffset);
-  } else {
-    context.save();
-    context.translate(centerX, centerY);
-    context.rotate(glyph.rotation);
-    context.scale(glyph.scale, glyph.scale);
-    context.fillText(glyph.text, 0, baselineOffset);
-    context.restore();
-  }
-  return 1;
-}
-
 function measureGrid(context) {
   const metrics = context.measureText("M");
   const glyphs = new Set(
@@ -72,94 +39,133 @@ function measureGrid(context) {
 }
 
 // Renderer — отрисовка
-const canvas = document.querySelector("canvas");
+const canvas = document.getElementById("preview");
 let context = canvas.getContext("2d");
 const scenes = Object.fromEntries(objects.map(object => {
   const scene = prepareObject(object);
   return [scene.id, scene];
 }));
 
-function clipToFace(face, scale) {
-  context.beginPath();
-  for (const region of face.regions) {
-    const [[x, y], ...vertices] = region;
-    context.moveTo(x * scale, y * scale);
-    for (const [px, py] of vertices) context.lineTo(px * scale, py * scale);
-    context.closePath();
+// A painter owns its state. Rendering one snapshot cannot mutate another
+// house, the editor, or an in-progress GIF.
+function objectPainter(context, { settings, partsState, motion }, tint) {
+  function glyphStyle(objectId, face) {
+    const material = resolveMaterial(face, partsState[objectId][face.part], settings.characterSet, settings.density);
+    const style = prepareGlyphs(objectId, face.id, settings.seed, material);
+    style.part = face.part;
+    return style;
   }
-  context.clip();
-}
 
-function renderScreenGrid({ id, bounds, surfaces }, scale, { cellWidth, cellHeight, baselineOffset }) {
-  const cellsByFace = new Map();
-  let potential = 0;
-  let drawn = 0;
-
-  // Сетка привязана к центру координат сцены, на ячейку приходится один символ.
-  for (let row = Math.ceil(bounds.top * scale / cellHeight); row <= Math.floor(bounds.bottom * scale / cellHeight); row++) {
-    const y = row * cellHeight;
-    for (let column = Math.ceil(bounds.left * scale / cellWidth); column <= Math.floor(bounds.right * scale / cellWidth); column++) {
-      const x = column * cellWidth;
-      const face = nearestFace(surfaces, x / scale, y / scale);
-      if (!face) continue;
-      if (!cellsByFace.has(face)) cellsByFace.set(face, []);
-      cellsByFace.get(face).push([column, row, x, y]);
-      potential++;
+  function drawCell(style, column, row, x, y, columnStep, rowStep, baselineOffset, worldX, worldY) {
+    let glyph = computeGlyph(style, column, row);
+    if (glyph && motion.time) {
+      const scene = scenes[settings.object];
+      const height = scene.bounds.bottom - scene.bounds.top;
+      glyph = animateGlyph(glyph, style, column, row, (worldX - scene.centerX) / height,
+        (worldY - scene.bounds.top) / height, motion, settings.seed);
     }
-  }
+    if (!glyph) return 0;
 
-  for (const [face, cells] of cellsByFace) {
-    const style = glyphStyle(id, face);
-    context.save();
-    clipToFace(face, scale);
-    for (const [column, row, x, y] of cells) {
-      drawn += drawCell(style, column, row, x, y, cellWidth, cellHeight, baselineOffset, x / scale, y / scale);
+    const centerX = x + glyph.dx * columnStep;
+    const centerY = y + glyph.dy * rowStep;
+    context.fillStyle = tint ? tint(style.part, glyph.color) : glyph.color;
+    if (glyph.rotation === 0 && glyph.scale === 1) {
+      context.fillText(glyph.text, centerX, centerY + baselineOffset);
+    } else {
+      context.save();
+      context.translate(centerX, centerY);
+      context.rotate(glyph.rotation);
+      context.scale(glyph.scale, glyph.scale);
+      context.fillText(glyph.text, 0, baselineOffset);
+      context.restore();
     }
-    context.restore();
+    return 1;
   }
-  return { potential, drawn };
-}
 
-function renderSurfaceGrid({ id, surfaces }, scale, { cellWidth, cellHeight, baselineOffset }) {
-  let potential = 0;
-  let drawn = 0;
+  function clipToFace(face, scale) {
+    context.beginPath();
+    for (const region of face.regions) {
+      const [[x, y], ...vertices] = region;
+      context.moveTo(x * scale, y * scale);
+      for (const [px, py] of vertices) context.lineTo(px * scale, py * scale);
+      context.closePath();
+    }
+    context.clip();
+  }
 
-  for (const face of surfaces) {
-    const style = glyphStyle(id, face);
-    const [x, y] = face.grid.origin.map(value => value * scale);
-    const [ux, uy] = face.grid.along.map(value => value * scale);
-    const [vx, vy] = face.grid.down.map(value => value * scale);
-    // Площадь сохраняет сопоставимую плотность сеток, отношение длин — пропорции прямоугольных граней.
-    const area = Math.abs(ux * vy - uy * vx);
-    const aspect = Math.hypot(ux, uy) / Math.hypot(vx, vy);
-    const columns = Math.max(1, Math.round(Math.sqrt(area * aspect) / cellWidth));
-    const rows = Math.max(1, Math.round(Math.sqrt(area / aspect) / cellHeight));
-    const columnStep = cellWidth / surfaceGlyphFill;
-    const rowStep = cellHeight / surfaceGlyphFill;
-    const localWidth = columns * columnStep;
-    const localHeight = rows * rowStep;
+  function renderScreenGrid({ id, bounds, surfaces }, scale, { cellWidth, cellHeight, baselineOffset }) {
+    const cellsByFace = new Map();
+    let potential = 0;
+    let drawn = 0;
 
-    context.save();
-    clipToFace(face, scale);
-    context.transform(ux / localWidth, uy / localWidth, vx / localHeight, vy / localHeight, x, y);
-    for (let row = 0; row < rows; row++) {
-      const v = (row + 0.5) / rows;
-      for (let column = 0; column < columns; column++) {
-        const u = (column + 0.5) / columns;
-        const centerX = (x + u * ux + v * vx) / scale;
-        const centerY = (y + u * uy + v * vy) / scale;
-        if (nearestFace(surfaces, centerX, centerY) !== face) continue;
+    // Сетка привязана к центру координат сцены, на ячейку приходится один символ.
+    for (let row = Math.ceil(bounds.top * scale / cellHeight); row <= Math.floor(bounds.bottom * scale / cellHeight); row++) {
+      const y = row * cellHeight;
+      for (let column = Math.ceil(bounds.left * scale / cellWidth); column <= Math.floor(bounds.right * scale / cellWidth); column++) {
+        const x = column * cellWidth;
+        const face = nearestFace(surfaces, x / scale, y / scale);
+        if (!face) continue;
+        if (!cellsByFace.has(face)) cellsByFace.set(face, []);
+        cellsByFace.get(face).push([column, row, x, y]);
         potential++;
-        drawn += drawCell(style, column, row, (column + 0.5) * columnStep, (row + 0.5) * rowStep,
-          columnStep, rowStep, baselineOffset, centerX, centerY);
       }
     }
-    context.restore();
-  }
-  return { potential, drawn };
-}
 
-const renderers = { screen: renderScreenGrid, surface: renderSurfaceGrid };
+    for (const [face, cells] of cellsByFace) {
+      const style = glyphStyle(id, face);
+      context.save();
+      clipToFace(face, scale);
+      for (const [column, row, x, y] of cells) {
+        drawn += drawCell(style, column, row, x, y, cellWidth, cellHeight, baselineOffset, x / scale, y / scale);
+      }
+      context.restore();
+    }
+    return { potential, drawn };
+  }
+
+  function renderSurfaceGrid({ id, surfaces }, scale, { cellWidth, cellHeight, baselineOffset }) {
+    let potential = 0;
+    let drawn = 0;
+
+    for (const face of surfaces) {
+      const style = glyphStyle(id, face);
+      const [x, y] = face.grid.origin.map(value => value * scale);
+      const [ux, uy] = face.grid.along.map(value => value * scale);
+      const [vx, vy] = face.grid.down.map(value => value * scale);
+      // Площадь сохраняет сопоставимую плотность сеток, отношение длин — пропорции прямоугольных граней.
+      const area = Math.abs(ux * vy - uy * vx);
+      const aspect = Math.hypot(ux, uy) / Math.hypot(vx, vy);
+      const columns = Math.max(1, Math.round(Math.sqrt(area * aspect) / cellWidth));
+      const rows = Math.max(1, Math.round(Math.sqrt(area / aspect) / cellHeight));
+      const columnStep = cellWidth / surfaceGlyphFill;
+      const rowStep = cellHeight / surfaceGlyphFill;
+      const localWidth = columns * columnStep;
+      const localHeight = rows * rowStep;
+
+      context.save();
+      clipToFace(face, scale);
+      context.transform(ux / localWidth, uy / localWidth, vx / localHeight, vy / localHeight, x, y);
+      for (let row = 0; row < rows; row++) {
+        const v = (row + 0.5) / rows;
+        for (let column = 0; column < columns; column++) {
+          const u = (column + 0.5) / columns;
+          const centerX = (x + u * ux + v * vx) / scale;
+          const centerY = (y + u * uy + v * vy) / scale;
+          if (nearestFace(surfaces, centerX, centerY) !== face) continue;
+          potential++;
+          drawn += drawCell(style, column, row, (column + 0.5) * columnStep, (row + 0.5) * rowStep,
+            columnStep, rowStep, baselineOffset, centerX, centerY);
+        }
+      }
+      context.restore();
+    }
+    return { potential, drawn };
+  }
+
+  const renderers = { screen: renderScreenGrid, surface: renderSurfaceGrid };
+
+  return renderers[settings.mode];
+}
 
 function render() {
   const start = performance.now();
@@ -199,7 +205,7 @@ function drawScene(width, height) {
   context.textBaseline = "alphabetic";
 
   const metrics = measureGrid(context);
-  return renderers[settings.mode](scene, scale, metrics);
+  return objectPainter(context, { settings, partsState, motion })(scene, scale, metrics);
 }
 
 // Controls — управление
@@ -223,17 +229,14 @@ const sliderValues = {
 };
 
 const partLabels = {
-  roof: "Roof", walls: "Walls", frame: "Frame", foundation: "Foundation",
-  door: "Door", windows: "Windows", chimney: "Chimney",
+  roof: "Крыша", walls: "Стены", frame: "Каркас", foundation: "Основа",
+  door: "Дверь", windows: "Окна", chimney: "Труба",
   top: "Top", left: "Left", right: "Right", bottom: "Bottom", west: "West", back: "Back",
 };
 const partsList = document.getElementById("parts");
 const localSet = document.getElementById("material-character-set");
 const materialTarget = document.getElementById("material-target");
 const materialSliders = {};
-const roofTransfer = document.getElementById("roof-transfer");
-const roofGlyphs = document.getElementById("roof-glyphs");
-
 function downloadFile(blob, filename) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -247,32 +250,14 @@ function downloadFile(blob, filename) {
   }
 }
 
-function syncRoofTransfer() {
-  const glyphs = roofGlyphsForExport(partsState, settings, selectedPart);
-  roofTransfer.hidden = glyphs === null;
-  roofGlyphs.value = glyphs ?? "";
-}
-
-document.getElementById("export-roof").onclick = () => {
-  const glyphs = roofGlyphsForExport(partsState, settings, selectedPart);
-  if (glyphs === null) return;
-  try {
-    const json = RoofMaterial.stringify(glyphs);
-    downloadFile(new Blob([json], { type: "application/json" }), "roof.json");
-  } catch (error) {
-    alert(`Roof export failed. ${error.message}`);
-  }
-};
-
 function currentMaterials() {
   return selectedMaterials(partsState, settings.object, selectedPart);
 }
 
 function syncMaterialControls() {
   const materials = currentMaterials();
-  materialTarget.textContent = selectedPart === null ? "All Parts" : partLabels[selectedPart];
+  materialTarget.textContent = selectedPart === null ? "Все" : partLabels[selectedPart];
   localSet.value = commonMaterialValue(materials, "characterSet") ?? "";
-  syncRoofTransfer();
   for (const [field, { input, output }] of Object.entries(materialSliders)) {
     const value = commonMaterialValue(materials, field);
     const mixed = value === null;
@@ -290,7 +275,7 @@ function syncMaterialControls() {
 }
 
 function syncParts() {
-  const list = [[null, "All Parts"], ...Object.keys(partsState[settings.object]).map(part => [part, partLabels[part]])];
+  const list = [[null, "Все"], ...Object.keys(partsState[settings.object]).map(part => [part, partLabels[part]])];
   const buttons = list.map(([part, label]) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -330,7 +315,7 @@ for (const [field, { label, max }] of Object.entries(materialFields)) {
   input.addEventListener("pointerup", () => {
     if (input.hasAttribute("data-mixed")) update();
   });
-  slidersContainer.append(slider);
+  (["density", "brightness"].includes(field) ? document.getElementById("basic-fields") : slidersContainer).append(slider);
 }
 
 const presetsList = document.getElementById("presets");
@@ -365,6 +350,8 @@ document.getElementById("reset-material").addEventListener("click", () => {
 });
 
 function syncControls() {
+  document.getElementById("apply").disabled = settings.object !== "House_01";
+  document.getElementById("cube-note").hidden = settings.object === "House_01";
   canvas.setAttribute("aria-label", `Isometric ASCII rendering of ${settings.object}`);
   for (const [name, control] of Object.entries(controls)) {
     control.value = settings[name];
@@ -383,8 +370,6 @@ for (const name of ["object", "mode", "characterSet"]) {
       syncControls();
       syncParts();
       syncMaterialControls();
-    } else if (name === "characterSet") {
-      syncRoofTransfer();
     }
     render();
   });
@@ -456,7 +441,7 @@ function setPlaying(value) {
   cancelAnimationFrame(pendingFrame);
   motion.playing = value;
   lastFrame = null;
-  play.textContent = value ? "Ⅱ Pause" : "▶ Play";
+  play.textContent = value ? "Ⅱ Пауза" : "▶ Пуск";
   if (value && !document.hidden) pendingFrame = requestAnimationFrame(tick);
 }
 play.onclick = () => setPlaying(!motion.playing);

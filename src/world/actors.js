@@ -1,44 +1,35 @@
 "use strict";
 // Entity positions are map X/Z, independent of resolution, camera and weather.
-const climates=['Clear','Rain','Gale','Upfall'];
+const climates=['Ясно','Дождь','Ветер','Обратный дождь'];
 function population(map){
   const hero={id:'traveller',x:0,z:homeZ};
   const rabbits=[[-8,34],[7,33],[14,38]].map(([x,z],i)=>({
     id:'hare-'+i,x,z,dir:1,wait:i*.76,leap:0,speed:0,rng:map.seed+577*i,
     shelter:map.refuges[i],lift:0,dx:1,dz:0
   }));
-  return {hero,rabbits,gaze:{x:0,y:0,focus:0},lantern:0};
+  return {hero,rabbits,lantern:0};
 }
 // One prevailing wind. Integrate its velocity so the direction of travel
 // stays constant even after hours of running the simulation.
 function gust(t){return .67+.22*sin(t*.73)+.11*sin(t*1.17)}
 function windPhase(t){return .67*t-.22/.73*cos(.73*t)-.11/1.17*cos(1.17*t)}
-function advance(map,actors,pointer,dt,weather=0,abyss=false,t=0){
-  const {hero:h,gaze}=actors;
-  const [u,v]=project(1,15,-9);
-  const x=pointer?(pointer.u-u)*cell:2*sin(t*.8),y=pointer?pointer.v-v:cos(t*.41);
-  const scale=1/hypot(17,x,y),ease=1-exp(-dt*6);
-  gaze.x+=ease*(x*scale*12-gaze.x);
-  gaze.y+=ease*(y*scale*4.8-gaze.y);
-  gaze.focus+=ease*((pointer?.pull||0)-gaze.focus);
-  const [hx,hy]=project(h.x,deck+.2,h.z);
-  const near=pointer?clamp(1-hypot((hx+7-pointer.u)*cell,hy-10-pointer.v)/22):0;
+function advance(map,actors,pointer,dt,weather=0,t=0){
+  const h=actors.hero,ease=1-exp(-dt*6);
+  const [hx,hy]=worldPoint(h.x,deck+.2,h.z);
+  const near=pointer?clamp(1-hypot((hx+7*detail-pointer.u)*cell,hy-10*detail-pointer.v)/(22*detail)):0;
   actors.lantern+=ease*(near-actors.lantern);
   for(const a of actors.rabbits){
     const random=()=>((a.rng=(Math.imul(a.rng,1664525)+1013904223)>>>0)/4294967296);
     a.lift+=((weather===3?2.3+sin(t*2+a.x*.3):0)-a.lift)*min(1,dt*4);
-    const [mx,mz]=pointer?onPlane(pointer.u,pointer.v+2,deck+.2+a.lift):[0,0];
+    const [mx,mz]=pointer?onPlane(pointer.u,pointer.v+2*detail,deck+.2+a.lift):[0,0];
     const dist=pointer?hypot(a.x-mx,a.z-mz):Infinity;
-    const flee=dist<6&&!abyss,stalk=abyss&&dist<16;
+    const flee=dist<6;
     a.wait-=dt;
-    if(weather===1||flee||stalk){
+    if(weather===1||flee){
       let vx,vz;
       if(flee){
         vx=a.x-mx;vz=a.z-mz;
         if(dist<.2)vx=a.dir;
-      }else if(stalk){
-        const angle=t*1.35+Number(a.id.slice(-1))*TAU/3;
-        vx=mx-a.x+2.6*cos(angle);vz=mz-a.z+2.6*sin(angle);
       }else{
         vx=a.shelter[0]-a.x;vz=a.shelter[1]-a.z;
       }
@@ -83,20 +74,20 @@ const cloak=[
  '     /_   L_    '
 ];
 
-function inhabitants(pen,actors,t,dark,weather){
+function inhabitants(pen,actors,t,weather){
   const {glyph,glow,visible}=pen;
   const {hero:h,rabbits}=actors;
   for(const a of [...rabbits,h].sort((a,b)=>a.x+a.z-b.x-b.z)){
-    const [x,y,d]=project(a.x,deck+.2,a.z);
+    const [x,y,d]=worldPoint(a.x,deck+.2,a.z);
     const wind=weather===2?gust(t):.12;
     function mark(ch,u,v,ink,value,k){
       if(visible(u,v,d+(y-v)/(2*V)+1.4))glyph(ch,u,v,ink,value,k);
     }
     if(a===h){
-      const size=.79;
+      const size=.79*detail;
 
-      const fabric=dark?MAGIC:FLAG;
-      glow(x,y-5,6.6,.88,INK);
+      const fabric=FLAG;
+      glow(x,y-5*detail,6.6,.88,INK);
       for(let j=0;j<cloak.length;j++){
         for(let i=0;i<cloak[j].length;i++){
           const ch=cloak[j][i];if(ch===' ')continue;
@@ -113,20 +104,14 @@ function inhabitants(pen,actors,t,dark,weather){
       glow(x+9*size,y-13*size,3.8+actors.lantern*6,.85,GOLD);
       mark('*',x+9*size,y-13*size,GOLD,15,size*1.35);
     }else{
-      const k=1.3,jump=abs(sin(a.leap)),u=y-1.6*jump-a.lift*V*2;
-      glow(x,y-1,3.6,.96,INK);
-      const sprite=dark?[' Y Y Y ','\\|@|/ ','{o@o}>','/| |\\ ',' V V  ']:
-        jump>.44?['    // ','   (o> ','o(@@/  ',' /  \\  ']:['   \\| ','   (o>','o(@@/ ',' /_L  '];
-      if(dark){
-        glow(x,u-2,4.7,.58,MAGIC);
-        for(let i=0;i<3;i++)for(let j=0;j<5;j++)
-          mark('~|:'[i],x+(i-1)*2+sin(t*4+j*.7+i),u+j*.7,MAGIC,14-j,k);
-      }
+      const k=1.3*detail,jump=abs(sin(a.leap)),u=y-1.6*detail*jump-a.lift*V*2;
+      glow(x,y-detail,3.6,.96,INK);
+      const sprite=jump>.44?['    // ','   (o> ','o(@@/  ',' /  \\  ']:['   \\| ','   (o>','o(@@/ ',' /_L  '];
       sprite.forEach((s,j)=>[...s].forEach((ch,i)=>{
         if(ch===' ')return;
         if(a.dir<0)ch=({'/':'\\','\\':'/','>':'<','(':')',L:'J'})[ch]||ch;
         mark(ch,x+(i-3)*k*a.dir,u+(j-sprite.length+1)*k,
-          dark?ch==='@'?GOLD:MAGIC:ch==='o'&&i>1?GOLD:ICE,j===3?11:15,k);
+          ch==='o'&&i>1?GOLD:ICE,j===3?11:15,k);
       }));
     }
   }

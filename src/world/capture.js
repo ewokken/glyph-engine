@@ -1,7 +1,7 @@
 "use strict";
 
 // GIF89a with one shared colour palette for every frame.
-function gifWriter(width,height,palette) {
+function worldGifWriter(width,height,palette) {
   const chunks = [];
   const word = n => [n & 255, n >> 8];
   const bytes = (...values) => chunks.push(Uint8Array.from(values));
@@ -112,7 +112,7 @@ function download(blob,ext){
   document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
-const menu=$('exports'),notice=document.querySelector('output');
+const menu=$('exports'),notice=$('notice');
 function toggleMenu(show){
   menu.hidden=!show;
   $('save').setAttribute('aria-expanded',String(show));
@@ -125,23 +125,19 @@ $('png').onclick=()=>{
   toggleMenu(false);
   view.toBlob(b=>download(b,'png'));
 };
-async function capture(change){
+async function capture(){
   if(busy||generating)return;
   toggleMenu(false);busy=true;
-  const before={side,rift,actors},point=cursorPoint();
+  const before={actors},point=cursorPoint();
   const fps=12,frames=5*fps;
   const scale=min(1,900/max(view.width,view.height));
   const w=Math.round(view.width*scale),h=Math.round(view.height*scale);
   const g=layer(w,h);
-  const targets=document.querySelectorAll('header,footer,#show');
+  const targets=document.querySelectorAll('header,footer,#studio,#show');
   targets.forEach(el=>el.inert=true);
   notice.hidden=false;notice.textContent='GIF 0%';
   try{
     await new Promise(resolve=>setTimeout(resolve,35));
-    if(change){
-      sides[1]??=world(map,true);
-      rift=makeRift(sides[side].focus,52,time+.65);
-    }
     let elapsed=0;
     function rewind(){
       elapsed=0;actors=structuredClone(before.actors);
@@ -150,17 +146,15 @@ async function capture(change){
     function sample(offset){
       while(elapsed<offset){
         const dt=min(1/60,offset-elapsed);
-        advance(map,actors,point,dt,weather,!!side,time+elapsed);elapsed+=dt;
+        advance(map,actors,point,dt,weather,time+elapsed);elapsed+=dt;
       }
       const t=time+offset;
-      if(rift&&t-rift.t>=2.65){side=1-side;rift=null}
-      render(g,t);
+      renderWorld(g,t);
       return g.getImageData(0,0,w,h).data;
     }
-    const event=rift;
     const colors=indexColors([sample(0),sample(1.7),sample(4.5)]);
-    side=before.side;rift=event;rewind();
-    const gif=gifWriter(w,h,colors.palette);
+    rewind();
+    const gif=worldGifWriter(w,h,colors.palette);
     for(let i=0;i<frames;i++){
       const delay=Math.round((i+1)*100/fps)-Math.round(i*100/fps);
       gif.frame(colors.convert(sample(i/fps)),delay);
@@ -173,9 +167,8 @@ async function capture(change){
     console.error(error);notice.textContent='GIF failed · Try PNG';
     setTimeout(()=>notice.hidden=true,3200);
   }finally{
-    side=before.side;rift=before.rift;actors=before.actors;busy=false;
+    actors=before.actors;busy=false;
     targets.forEach(el=>el.inert=false);draw();
   }
 }
-$('gif').onclick=()=>capture(false);
-$('event').onclick=()=>capture(true);
+$('gif').onclick=()=>capture();
