@@ -97,13 +97,7 @@ exportButton.onclick = async () => {
       exportButton.textContent = 'GIF ' + Math.round(100*(i+1)/count) + '%';
       await new Promise(resolve => setTimeout(resolve, 0));
     }
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(gif.finish());
-    link.download = [settings.object, motion.mode, settings.seed, Date.now()].join("-") + ".gif";
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    downloadFile(gif.finish(), [settings.object, motion.mode, settings.seed, Date.now()].join("-") + ".gif");
   } catch (error) {
     console.error(error);
     alert("GIF export failed. Please try again.");

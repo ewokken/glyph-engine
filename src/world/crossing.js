@@ -120,6 +120,7 @@ function prepareSeed(value){
 }
 async function next(){
   if(busy||generating)return;
+  roofPanel.close();
   generating=true;$('next').disabled=true;$('num').textContent='····';
   const type=(indexOfSeed(seed)+1)%4;
   const value=1000+floor(Math.random()*2250)*4+(type+3)%4;
@@ -132,6 +133,7 @@ async function next(){
       map=built.map;sides=built.sides;actors=population(map);
       sides.forEach((s,i)=>layers.set(s,{base:built.images[i]}));
     }else setup();
+    roofPanel.refresh();
     const url=new URL(location.href);url.searchParams.set('seed',seed);
     if(location.protocol!=='file:')history.replaceState(null,'',url);
     draw();statusUI();
@@ -144,6 +146,7 @@ $('tear').onclick=()=>fracture();
 $('next').onclick=next;
 $('play').onclick=()=>{playing=!playing;statusUI()};
 function clean(){
+  roofPanel.close();
   for(const el of document.querySelectorAll('header,footer,#show'))el.hidden=!el.hidden;
   $('exports').hidden=true;$('save').setAttribute('aria-expanded','false');
 }
@@ -212,6 +215,7 @@ window.onkeydown=e=>{
   const id=({Space:'play',KeyP:'weather',KeyH:'hide',KeyF:'tear',KeyN:'next',KeyM:'sound'})[e.code];
   if(id){e.preventDefault();$(id).click()}
   if(e.key==='Escape'){
+    roofPanel.close();
     if($('show').hidden===false)clean();
     zoom=1;panX=panY=0;drop();draw();
   }

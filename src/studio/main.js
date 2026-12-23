@@ -231,6 +231,38 @@ const partsList = document.getElementById("parts");
 const localSet = document.getElementById("material-character-set");
 const materialTarget = document.getElementById("material-target");
 const materialSliders = {};
+const roofTransfer = document.getElementById("roof-transfer");
+const roofGlyphs = document.getElementById("roof-glyphs");
+
+function downloadFile(blob, filename) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  }
+}
+
+function syncRoofTransfer() {
+  const glyphs = roofGlyphsForExport(partsState, settings, selectedPart);
+  roofTransfer.hidden = glyphs === null;
+  roofGlyphs.value = glyphs ?? "";
+}
+
+document.getElementById("export-roof").onclick = () => {
+  const glyphs = roofGlyphsForExport(partsState, settings, selectedPart);
+  if (glyphs === null) return;
+  try {
+    const json = RoofMaterial.stringify(glyphs);
+    downloadFile(new Blob([json], { type: "application/json" }), "roof.json");
+  } catch (error) {
+    alert(`Roof export failed. ${error.message}`);
+  }
+};
 
 function currentMaterials() {
   return selectedMaterials(partsState, settings.object, selectedPart);
@@ -240,6 +272,7 @@ function syncMaterialControls() {
   const materials = currentMaterials();
   materialTarget.textContent = selectedPart === null ? "All Parts" : partLabels[selectedPart];
   localSet.value = commonMaterialValue(materials, "characterSet") ?? "";
+  syncRoofTransfer();
   for (const [field, { input, output }] of Object.entries(materialSliders)) {
     const value = commonMaterialValue(materials, field);
     const mixed = value === null;
@@ -350,6 +383,8 @@ for (const name of ["object", "mode", "characterSet"]) {
       syncControls();
       syncParts();
       syncMaterialControls();
+    } else if (name === "characterSet") {
+      syncRoofTransfer();
     }
     render();
   });

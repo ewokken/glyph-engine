@@ -25,6 +25,8 @@ class BuildTest(unittest.TestCase):
                 first[page] = output.read_bytes()
                 text = first[page].decode("utf-8")
                 self.assertIn(f'href="{target}"', text)
+                shared = (project / "src/shared/roof.js").read_text(encoding="utf-8")
+                self.assertEqual(text.count(shared), 1)
                 self.assertNotIn('rel="stylesheet"', text)
                 self.assertNotRegex(text, r"<script[^>]*\bsrc=")
                 if page == "index.html":

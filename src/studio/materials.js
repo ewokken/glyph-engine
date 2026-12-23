@@ -84,13 +84,22 @@ function applyEffectPreset(materials, preset) {
   for (const material of materials) Object.assign(material, effectPresets[preset]);
 }
 
+function resolveGlyphs(materialName, material, globalSet) {
+  const set = material.characterSet === "inherit" ? globalSet : material.characterSet;
+  return characterSets[set] || baseMaterials[materialName].glyphs;
+}
+
+function roofGlyphsForExport(state, settings, part) {
+  if (settings.object !== "House_01" || part !== "roof") return null;
+  return resolveGlyphs("roof", state[settings.object].roof, settings.characterSet);
+}
+
 function resolveMaterial(face, material, globalSet, globalDensity) {
   const base = baseMaterials[face.material];
-  const set = material.characterSet === "inherit" ? globalSet : material.characterSet;
   const color = base.colors?.[face.tone] || base.color;
   return {
     ...material,
-    glyphs: characterSets[set] || base.glyphs,
+    glyphs: resolveGlyphs(face.material, material, globalSet),
     density: Math.min(1, globalDensity * material.density / 10000),
     gray: Number.parseInt(color.slice(1, 3), 16),
     color,
@@ -100,7 +109,7 @@ function resolveMaterial(face, material, globalSet, globalDensity) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     createMaterialState, selectedMaterials, commonMaterialValue, setMaterialValue,
-    resetMaterials, applyEffectPreset, resolveMaterial, materialDefaults, effectPresets,
+    resetMaterials, applyEffectPreset, resolveMaterial, roofGlyphsForExport, materialDefaults, effectPresets,
   };
 }
 

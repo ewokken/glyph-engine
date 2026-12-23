@@ -265,3 +265,11 @@ header p { color:#a1e5c4; }
 .material-slider output { white-space:nowrap; }
 #export-gif { order:1; min-width:105px; border-color:#4c7864; color:#a1e5c4; }
 #export-gif:disabled { cursor:progress; }
+#roof-transfer {
+  padding: 10px;
+  border: 1px solid #4c7864;
+  color: var(--muted);
+}
+#roof-glyphs { color: #e2e2e2; }
+#roof-transfer a { color: #a1e5c4; text-underline-offset: 3px; }
+#export-roof { width: 100%; margin-top: 9px; color: #a1e5c4; border-color: #4c7864; }

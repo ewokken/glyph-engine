@@ -195,12 +195,13 @@ function world(map,dark){
     }
     face([l,top,j],[q,top,j],[l,top,f],(a,k)=>style(pick(kind==='wood'?'_-|=':'%#+:-'),r(10,15),kind==='wood'?SOIL:STONE),false,false);
   }
-  function roof(x,z,y,w,b,h,gable){
+  function roof(x,z,y,w,b,h,gable,glyphs='/#xX:'){
     const l=x-w/2,q=x+w/2,j=z-b/2,f=z+b/2;
     const tile=side=>(a,k,u,v)=>style(k<.07?'=':a<.05||a+k>.96?(side?'\\':'/'):pick(side?'/\\:x':'+xX/#'),(side?6:13.6)+r(-2,2)+((floor(k*h*2)%4===0)?2:0),ROOF);
     if(gable){
       face([l,y,f],[q,y,f],[x,y+h,f],(a,k)=>style(a<.1||a+k>.9?'#':pick('+=|%'),12,BARK),true);
-      face([q,y,f],[q,y,j],[x,y+h,f],(a,k)=>style(k<.04||k>.95?'=':pick('/#xX:'),r(7,13),ROOF));
+      // One pick per interior tile. The lake reads only light and ink from the mirror.
+      face([q,y,f],[q,y,j],[x,y+h,f],(a,k)=>style(k<.04||k>.95?'=':pick(glyphs),r(7,13),ROOF));
     }else{
       face([l,y,f],[q,y,f],[x,y+h,z],tile(false),true);
       face([q,y,f],[q,y,j],[x,y+h,z],tile(true),true);
@@ -240,9 +241,9 @@ function world(map,dark){
     }
     light(x,base+h*.7,z+w/2,5,.25);
   }
-  function cottage(x,z,h){
+  function cottage(x,z,h,roofGlyphs){
     block(x,z,h,5,4,3.3,'house');
-    roof(x,z,h+3.3,5.7,4.7,3.1,true);
+    roof(x,z,h+3.3,5.7,4.7,3.1,true,roofGlyphs);
     block(x+1.35,z-.85,h+4.3,.77,.8,1.95,'rampart');
     chimneys.push(project(x+1.35,h+6.25,z-.85));
     light(x-1,h+1.5,z+2,3,.46);
@@ -299,8 +300,8 @@ function world(map,dark){
     tower(s*13,-20,2.45,4.5,6.8,5.2);
     // Keep this draw between the towers and rear houses to preserve the RNG stream.
     if(s<0){
-      const {x,z,baseY}=map.buildings[WEST_COTTAGE];
-      cottage(x,z,baseY);
+      const {x,z,baseY,roofGlyphs}=map.buildings[WEST_COTTAGE];
+      cottage(x,z,baseY,roofGlyphs);
     }else cottage(8.2,.3,2.45);
     if(type!==1)cottage(s*9,-13,2.45);
   }

@@ -1,15 +1,34 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>The Crossing · ASCII Object Studio 0.1.4</title><link rel="icon" href="data:,">
+<title>The Crossing · ASCII Object Studio 0.1.5</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="src/world/crossing.css">
-<script id="landscape-module" src="src/world/landscape.js" defer></script><script src="src/world/actors.js" defer></script><script id="renderer-module" src="src/world/renderer.js" defer></script><script src="src/world/crossing.js" defer></script><script src="src/world/capture.js" defer></script>
+<script src="src/shared/roof.js" defer></script>
+<script id="landscape-module" src="src/world/landscape.js" defer></script><script src="src/world/actors.js" defer></script><script id="renderer-module" src="src/world/renderer.js" defer></script><script src="src/world/crossing.js" defer></script><script src="src/world/roof-panel.js" defer></script>
+<script src="src/world/capture.js" defer></script>
 </head>
 <body>
 <canvas id="view" aria-label="The Crossing. Click to fracture the landscape. Scroll to zoom, right drag to move. Hold and drag to see the other world. Move near the hares or the eye. P changes weather."></canvas>
 <header>
-<div class="brand"><svg viewBox="0 0 36 36" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 25 15 3h6l13 22-4 6H6zM5 30 18 8l13 22M10 31l8-14 8 14M15 31l3-5 3 5"/></svg><div>ASCII OBJECT STUDIO<small>WORLD LAB &nbsp; / &nbsp; 0.1.4</small></div></div>
-<nav><a href="editor.html">Object Lab</a><button id="sound" title="Sound (M)" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg></button><button id="hide" title="Hide interface (H)" aria-label="Hide interface"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button></nav>
+<div class="brand"><svg viewBox="0 0 36 36" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 25 15 3h6l13 22-4 6H6zM5 30 18 8l13 22M10 31l8-14 8 14M15 31l3-5 3 5"/></svg><div>ASCII OBJECT STUDIO<small>WORLD LAB &nbsp; / &nbsp; 0.1.5</small></div></div>
+<nav><a href="editor.html">Object Lab</a><button id="cottage" aria-controls="roof-panel" aria-expanded="false">
+  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12 12 3l10 9M5 10v11h14V10M10 21v-7h4v7"/></svg>
+  West cottage
+</button>
+<button id="sound" title="Sound (M)" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg></button><button id="hide" title="Hide interface (H)" aria-label="Hide interface"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button></nav>
+<div id="roof-panel" role="group" aria-label="West cottage roof" hidden>
+  <div class="roof-heading">
+    <strong>West cottage</strong>
+    <button id="roof-focus" title="Zoom to this house. Esc restores the view.">Locate</button>
+  </div>
+  <div class="roof-sample"><span>Roof</span><code id="roof-current"></code></div>
+  <div class="roof-actions">
+    <input id="roof-file" type="file" accept=".json,application/json" hidden>
+    <button id="roof-import">Import roof JSON</button>
+    <button id="roof-reset" disabled>Reset</button>
+  </div>
+  <div id="roof-status" role="status" aria-live="polite"></div>
+</div>
 </header>
 <footer>
 <section><small><i></i><span id="phase">01 &nbsp; MOONRISE</span></small><h1>The Crossing</h1></section>

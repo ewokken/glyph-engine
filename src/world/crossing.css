@@ -45,3 +45,32 @@ h1{font-size:26px;margin-top:3px}section small{font-size:9px}#save span{display:
 @media(max-width:760px){.bar button{padding:0 6px;font-size:12px;gap:4px}#weather{min-width:0}#weather svg,#next svg,#tear svg{display:none}}
 
 #next:disabled{opacity:.65;cursor:progress}
+
+#cottage[aria-expanded=true],#cottage[data-custom=true]{color:var(--lit)}
+#roof-panel{
+  position:absolute;right:3.2vw;top:78px;pointer-events:auto;
+  width:min(300px,94vw);max-height:calc(100dvh - 94px);overflow:auto;
+  background:#080d19f7;border:1px solid #e1edff38;border-radius:12px;
+  padding:12px 16px 16px;box-shadow:0 12px 36px #0007
+}
+.roof-heading,.roof-actions,.roof-sample{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.roof-heading strong{font:22px Georgia,serif;letter-spacing:-.03em}
+#roof-panel button{height:34px;font-size:13px}
+#roof-focus{color:var(--lit);text-decoration:underline;text-underline-offset:4px}
+.roof-sample{margin:12px 0;padding:12px 0;border-block:1px solid #ffffff24;color:#c4cce1}
+#roof-current{font:15px/1.45 'DejaVu Sans Mono',monospace;color:var(--lit);overflow-wrap:anywhere;user-select:text}
+#roof-import{background:var(--lit);color:#080d19;flex:1}
+#roof-import:hover{filter:brightness(.88)}
+#roof-reset{border:1px solid #ffffff38}
+#roof-panel button:disabled{opacity:.45;cursor:default}
+#roof-status{margin-top:12px;color:#c4cce1;line-height:1.45}
+#roof-status[data-error=true]{color:#ffb6a8}
+@media(max-width:680px){
+  #roof-panel{right:14px;top:64px}
+  #cottage svg{display:none}
+}
+@media(max-width:520px){
+  .brand div{display:none}
+  nav{gap:0}
+}
+@media(max-height:520px){#roof-panel{top:52px;max-height:calc(100dvh - 60px)}}

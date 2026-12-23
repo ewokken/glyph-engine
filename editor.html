@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ASCII Object Studio — Motion Lab 0.0.8</title>
+  <title>ASCII Object Studio — Motion Lab 0.0.9</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="src/studio/style.css">
   <script src="src/studio/geometry.js" defer></script>
@@ -11,13 +11,14 @@
   <script src="src/studio/materials.js" defer></script>
   <script src="src/studio/effects.js" defer></script>
   <script src="src/studio/motion.js" defer></script>
+  <script src="src/shared/roof.js" defer></script>
   <script src="src/studio/main.js" defer></script>
   <script src="src/studio/gif.js" defer></script>
 </head>
 <body>
   <header>
     <h1>ASCII OBJECT STUDIO</h1>
-    <p>MOTION LAB 0.0.8 &nbsp; <a style="color:inherit" href="./index.html">WORLD LAB ↗︎</a></p>
+    <p>MOTION LAB 0.0.9 &nbsp; <a style="color:inherit" href="./index.html">WORLD LAB ↗︎</a></p>
   </header>
   <main>
     <nav class="parts-panel" aria-labelledby="parts-heading">
@@ -119,6 +120,13 @@
             <option value="minimal">Minimal</option>
             <option value="" disabled hidden>Mixed values</option>
           </select>
+        </div>
+        <div id="roof-transfer" hidden>
+          <div class="control-heading">
+            <span>Glyphs <output id="roof-glyphs" for="character-set material-character-set"></output></span>
+            <a href="./index.html?seed=7320" target="_blank" rel="noopener">Open map 7320 ↗</a>
+          </div>
+          <button type="button" id="export-roof" title="Save the roof glyphs to roof.json">Export Roof JSON</button>
         </div>
         <button id="random-material" type="button">Randomize Material</button>
         <div id="material-fields"></div>
