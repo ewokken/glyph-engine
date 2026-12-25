@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ART-001 / A</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="src/world/crossing.css">
+  <link rel="stylesheet" href="src/studio/style.css">
+  <script id="geometry-module" src="src/studio/geometry.js" defer></script>
+  <script id="objects-module" src="src/studio/objects.js" defer></script>
+  <script id="materials-module" src="src/studio/materials.js" defer></script>
+  <script id="effects-module" src="src/studio/effects.js" defer></script>
+  <script id="motion-module" src="src/studio/motion.js" defer></script>
+  <script id="landscape-module" src="src/world/landscape.js" defer></script>
+  <script id="houses-module" src="src/world/houses.js" defer></script>
+  <script id="actors-module" src="src/world/actors.js" defer></script>
+  <script id="atlas-module" src="src/studio/atlas.js" defer></script>
+  <script id="renderer-module" src="src/world/renderer.js" defer></script>
+  <script id="transfer-module" src="src/world/transfer.js" defer></script>
+  <script id="main-module" src="src/studio/main.js" defer></script>
+  <script id="gif-module" src="src/studio/gif.js" defer></script>
+  <script id="crossing-module" src="src/world/crossing.js" defer></script>
+  <script id="capture-module" src="src/world/capture.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 30 10 16 18 2 10Z M2 15l14 8 14-8M2 20l14 8 14-8"/></svg>GLYPH ENGINE</div>
+  <div class="title">ART-001 · Зарубки <small>0.4.1</small></div>
+  <div class="actions">
+    <select id="destination" aria-label="Перейти к месту">
+      <option value="">Вся крепость</option>
+      <option value="keep">Главный замок</option>
+      <option value="church">Церковь</option>
+      <option value="graves">Старый погост</option>
+      <option value="market">Рынок</option>
+      <option value="bridge">Мост</option>
+      <option value="mill">Мельница</option>
+      <option value="barn">Ферма</option>
+      <option value="goats">Загон с козами</option>
+      <option value="forest">Опушка</option>
+    </select>
+    <button id="open" class="primary" aria-controls="studio" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 11 12 3 21 11M5 10v11h14V10M10 21v-7h4v7"/></svg>Изменить дом</button>
+  </div>
+</header>
+<main>
+  <section id="stage" aria-label="The Crossing">
+    <canvas id="view" aria-label="Карта поселения. Выберите дом на карте или кнопкой «Изменить дом»."></canvas>
+    <div id="map-info"><b id="sky">MOONRISE</b> / Лунная крепость</div>
+    <div id="marker" hidden><span id="target-name"></span></div>
+    <div id="notice" role="status" hidden></div>
+    <button id="show" hidden title="Показать интерфейс (H)">Меню</button>
+    <footer>
+      <div class="bar">
+        <button id="pause" title="Пауза или пуск (пробел)"></button>
+        <button id="daylight" title="Переключить день и ночь (D)" aria-label="Включить день"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg><span id="period">Ночь</span></button>
+        <button id="weather" title="Переключить погоду (P)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4M4 4l3 3m10 10 3 3M4 20l3-3M17 7l3 3"/></svg><span id="weatherName">Ясно</span></button>
+      </div>
+      <div class="bar">
+        <button id="minus" aria-label="Отдалить">−</button><button id="fit" title="Вернуться к общему плану">100%</button><button id="plus" aria-label="Приблизить">+</button>
+      </div>
+      <div class="bar">
+        <button id="save" aria-expanded="false" aria-label="Сохранить кадр или GIF" title="Сохранить кадр или GIF"><svg viewBox="0 0 24 24"><path d="M3 7h5l2-3h4l2 3h5v13H3Z"/><circle cx="12" cy="13" r="4"/></svg></button>
+        <div id="exports" hidden><button id="png">Снимок PNG</button><button id="gif">Видео GIF · 5 с</button></div>
+        <button id="hide" title="Скрыть интерфейс (H)" aria-label="Скрыть интерфейс"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
+      </div>
+    </footer>
+  </section>
+  <aside id="studio" hidden aria-label="Редактор дома">
+    <div class="panel-top">
+      <div class="row"><h1>Мастерская</h1><small>STUDIO 0.0.14</small><button id="close" aria-label="Закрыть редактор">×</button></div>
+      <div class="row"><select id="target" aria-label="Дом на карте"></select>
+      <button id="locate" title="Показать выбранный дом на карте">На карте</button></div>
+    </div>
+    <div id="viewport">
+      <canvas id="preview"></canvas>
+      <button id="palette" aria-pressed="true" title="Переключить вид дома в мастерской и GIF">Цвет сцены</button>
+      <button id="enlarge" aria-label="Увеличить предпросмотр" aria-pressed="false">⤢</button>
+      <small><span id="stat-glyphs"></span> знаков</small>
+    </div>
+    <div class="scroll">
+      <section>
+        <div class="row"><h2>Часть модели</h2><span id="material-target"></span></div>
+        <div id="parts"></div>
+        <div class="row"><h2>Движение</h2><span id="motion-state">Стоп-кадр</span></div>
+        <div class="transport" role="group" aria-label="Движение модели">
+        <button id="play" type="button">▶ Пуск</button>
+        <label for="animation">Движение</label>
+        <select id="animation">
+          <option value="material" selected>По эффектам</option>
+          <option value="instability">Instability</option>
+          <option value="noise">Digital Noise</option>
+          <option value="signal">Signal Drift</option>
+          <option value="flow">Data Flow</option>
+          <option value="glitch">Micro Glitch</option>
+          <option value="off">Выкл.</option>
+        </select>
+        <label for="speed">Скорость</label>
+        <select id="speed">
+          <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+          <option selected value="1">1×</option><option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+      </div>
+        <div class="presets" id="presets"></div>
+        <div class="control">
+          <label for="material-character-set">Символы</label>
+          <select id="material-character-set">
+            <option value="inherit">Как у всей модели</option>
+            <option value="mixed">По материалу</option>
+            <option value="solid">Плотные  @#</option>
+            <option value="linear">Линии  /|+</option>
+            <option value="minimal">Точки  .:+</option>
+            <option value="" disabled hidden>Разные наборы</option>
+          </select>
+        </div>
+
+        <div id="basic-fields"></div>
+        <div class="row"><button id="random-material">Случайный материал</button><button id="reset-material">Сбросить материал</button></div>
+      </section>
+      <details>
+        <summary>Настроить эффекты</summary>
+        <div id="material-fields"></div>
+      </details>
+      <details><summary>Модель и сетка</summary>
+        <div class="parameters global-parameters">
+          <div class="control">
+            <label for="object">Модель</label>
+            <select id="object">
+              <option value="Cube_01">Cube_01</option>
+              <option value="House_01" selected>House_01</option>
+            </select>
+          </div>
+          <div class="control">
+            <label for="rendering-mode">Сетка</label>
+            <select id="rendering-mode">
+              <option value="screen" selected>Сетка сцены</option>
+              <option value="surface">По граням</option>
+            </select>
+          </div>
+          <div class="control">
+            <div class="control-heading">
+              <label for="resolution">Детализация</label>
+              <output id="resolution-value" for="resolution">100%</output>
+            </div>
+            <input id="resolution" type="range" min="50" max="180" step="5" value="100">
+          </div>
+          <div class="control">
+            <div class="control-heading">
+              <label for="density">Плотность модели</label>
+              <output id="density-value" for="density">100%</output>
+            </div>
+            <input id="density" type="range" min="0" max="100" value="100">
+          </div>
+          <div class="control">
+            <label for="character-set">Символы модели</label>
+            <select id="character-set">
+              <option value="mixed" selected>По материалу</option>
+              <option value="solid">Плотные  @#</option>
+              <option value="linear">Линии  /|+</option>
+              <option value="minimal">Точки  .:+</option>
+            </select>
+          </div>
+          <div class="control">
+            <label for="seed">Seed</label>
+            <div class="seed-controls">
+              <input id="seed" type="number" min="0" max="4294967295" step="1" value="1" required>
+              <button id="random" type="button">Другой</button>
+            </div>
+          </div>
+          <button id="reset" type="button" class="full-width">Сбросить редактор</button>
+        </div>
+
+      </details>
+      <details><summary>Экспорт GIF и статистика</summary>
+        <button id="export-gif" type="button" title="640 × 640 · 6 s · 15 fps" aria-live="polite">Скачать GIF</button>
+      <dl class="stats" aria-label="Render statistics">
+        <div><dt>Сетка</dt><dd id="stat-mode">—</dd></div>
+        <div><dt>Ячеек</dt><dd id="stat-cells">—</dd></div>
+
+        <div><dt>Время</dt><dd id="stat-time">—</dd></div>
+      </dl>
+
+      </details>
+    </div>
+    <div class="commit">
+      <div class="row"><span id="summary">Весь дом · 7 частей</span><button id="undo" disabled>Отменить</button><button id="restore" disabled>Вернуть исходный</button></div>
+      <div id="cube-note" hidden>Для переноса выберите House_01 в разделе «Модель и сетка».</div>
+      <button class="primary" id="apply">Применить дом целиком</button>
+    </div>
+  </aside>
+</main>
+<template id="material-slider">
+    <div class="control material-slider">
+      <div class="control-heading">
+        <label></label>
+        <output></output>
+      </div>
+      <input type="range" min="0">
+    </div>
+  </template>
+</body>
+</html>

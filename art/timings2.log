@@ -1,0 +1,14 @@
+../glyph-engine
+clear {"median":28.95,"p95":40.11,"mean":30.07,"slow":10}
+roof {"median":31.92,"p95":42.04,"mean":32.56,"slow":25}
+six {"median":63.46,"p95":98.07,"mean":60.83,"slow":37}
+A
+clear {"median":18.79,"p95":22.57,"mean":18.78,"slow":0}
+roof {"median":18.74,"p95":24.66,"mean":19.16,"slow":0}
+six {"median":49.69,"p95":90.1,"mean":50.6,"slow":30}
+eclipse {"median":21.02,"p95":27.74,"mean":20.94,"slow":0}
+B
+clear {"median":15.41,"p95":20.17,"mean":16.2,"slow":0}
+roof {"median":18.53,"p95":37.68,"mean":19.86,"slow":5}
+six {"median":47.58,"p95":92.15,"mean":50.69,"slow":30}
+eclipse {"median":17.96,"p95":25.83,"mean":18.04,"slow":2}
