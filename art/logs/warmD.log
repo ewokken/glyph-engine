@@ -1,0 +1,4 @@
+theme 0
+idle {"median":21.48,"p95":43.12,"slow":5}
+camera {"median":25.12,"p95":35.97,"slow":3}
+six {"median":33.01,"p95":47.85,"slow":16}

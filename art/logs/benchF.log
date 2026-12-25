@@ -1,0 +1,17 @@
+switch 443,839,411,698,721,1010,1059,959,43
+switch 85,65,78,79,55,81,41,39,55
+theme 0
+idle {"median":14.31,"p95":33.82,"slow":3}
+camera {"median":16.92,"p95":60.04,"slow":5}
+event {"median":12.55,"p95":15.74,"slow":0}
+six {"median":23.09,"p95":26.57,"slow":0}
+theme 4
+idle {"median":12.62,"p95":16.62,"slow":0}
+camera {"median":26.51,"p95":43.82,"slow":8}
+event {"median":15.73,"p95":19.17,"slow":0}
+six {"median":27.71,"p95":31.51,"slow":1}
+theme 8
+idle {"median":15.26,"p95":18.73,"slow":0}
+camera {"median":19.25,"p95":42.45,"slow":12}
+event {"median":16.24,"p95":35.5,"slow":4}
+six {"median":28.72,"p95":37.47,"slow":6}

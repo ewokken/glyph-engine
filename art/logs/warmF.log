@@ -1,0 +1,17 @@
+switch 631,743,501,738,622,794,527,520,27
+switch 31,34,27,29,32,31,50,27,23
+theme 0
+idle {"median":13.99,"p95":21.06,"slow":0}
+camera {"median":19.55,"p95":21.92,"slow":0}
+event {"median":14.42,"p95":19.82,"slow":1}
+six {"median":25.27,"p95":33.3,"slow":1}
+theme 4
+idle {"median":13.54,"p95":21.49,"slow":0}
+camera {"median":24.99,"p95":28.69,"slow":0}
+event {"median":13.8,"p95":26.61,"slow":0}
+six {"median":26.91,"p95":31.62,"slow":0}
+theme 8
+idle {"median":12.72,"p95":26.43,"slow":0}
+camera {"median":21.78,"p95":26.33,"slow":1}
+event {"median":14.49,"p95":31.1,"slow":1}
+six {"median":25.34,"p95":39.41,"slow":3}
