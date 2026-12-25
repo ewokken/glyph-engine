@@ -1,0 +1,31 @@
+{
+  "name": "ART-005-Compare.html",
+  "sha256": "8b9149912692e939080a889d46ef137a49472b33b23b1ca63588800f07e8f54a",
+  "prefix": "data:image/webp;base64,",
+  "items": {
+    "1-30": "ART-005/frames/1-30.webp",
+    "1-65": "ART-005/frames/1-65.webp",
+    "1-100": "ART-005/frames/1-100.webp",
+    "4-30": "ART-005/frames/4-30.webp",
+    "4-65": "ART-005/frames/4-65.webp",
+    "4-100": "ART-005/frames/4-100.webp",
+    "6-30": "ART-005/frames/6-30.webp",
+    "6-65": "ART-005/frames/6-65.webp",
+    "6-100": "ART-005/frames/6-100.webp",
+    "8-30": "ART-005/frames/8-30.webp",
+    "8-65": "ART-005/frames/8-65.webp",
+    "8-100": "ART-005/frames/8-100.webp",
+    "2-30": "ART-005/frames/2-30.webp",
+    "2-65": "ART-005/frames/2-65.webp",
+    "2-100": "ART-005/frames/2-100.webp",
+    "3-30": "ART-005/frames/3-30.webp",
+    "3-65": "ART-005/frames/3-65.webp",
+    "3-100": "ART-005/frames/3-100.webp",
+    "5-30": "ART-005/frames/5-30.webp",
+    "5-65": "ART-005/frames/5-65.webp",
+    "5-100": "ART-005/frames/5-100.webp",
+    "7-30": "ART-005/frames/7-30.webp",
+    "7-65": "ART-005/frames/7-65.webp",
+    "7-100": "ART-005/frames/7-100.webp"
+  }
+}
