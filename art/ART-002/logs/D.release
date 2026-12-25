@@ -1,0 +1,9 @@
+clear {"median":18.94,"p95":21.8,"mean":19.05,"slow":0}
+roof {"median":17.72,"p95":21.34,"mean":17.79,"slow":0}
+house {"median":21.57,"p95":31.56,"mean":22.71,"slow":1}
+six {"median":33.97,"p95":41.98,"mean":34.31,"slow":38}
+static {"median":15.42,"p95":19.73,"mean":16.21,"slow":1}
+camera {"median":28.49,"p95":58.73,"mean":35.1,"slow":28}
+firstDay 953
+switch {"median":15.16,"p95":23.01,"mean":16.18,"slow":0}
+both {"median":20.5,"p95":27.36,"mean":19.16,"slow":0}

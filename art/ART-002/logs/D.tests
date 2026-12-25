@@ -1,0 +1,27 @@
+✔ screen animation uses the same visible face at every pixel as the geometry (296.917855ms)
+✔ rotating a glyph cannot paint over another face or through an empty roof (3.242854ms)
+✔ glyph pages reuse identical ink, isolate colors and evict old pages (8.867608ms)
+✔ 6 crafts × 3 shapes × 3 traditions × 2 seeds fit and retain seven parts (10625.716812ms)
+✔ structural tie favours steps, only one top, profession preserved (2.480525ms)
+✔ corruption grows in nested sets and remains seeded across motion (294.590042ms)
+✔ transition, pause, speed and end use part time (0.805808ms)
+✔ condition selection clears old lab, never edits siblings (0.618292ms)
+✔ a shared quarter seed changes the mill and is independent of generation order (105.617213ms)
+✔ different recipes may reuse the same silhouette and preserve unique inks (0.32901ms)
+✔ camera projects the cube isometrically and keeps its three reference faces (5.79403ms)
+✔ House_01 has seven visible parts, stable IDs, planar polygons and two roof slopes (109.62688ms)
+✔ crossing planes exchange visibility inside their overlap (1.584521ms)
+✔ a closer face hides the whole rear face and coplanar ties prefer the first ID (0.468874ms)
+✔ Cube_01: nearest faces and clipping agree with 2,009 independent ray samples (41.635295ms)
+✔ House_01: nearest faces and clipping agree with 2,009 independent ray samples (934.411ms)
+✔ A complete house snapshot is independent of later edits, playback and other targets (15.495224ms)
+✔ Reject invalid assets before replacing the current house (59.144328ms)
+✔ Moonrise assigns blue roofs and warm windows, and respects zero brightness (4.747607ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11533.659239

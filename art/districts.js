@@ -1,0 +1,12 @@
+const flag=Number(new URL(location.href).searchParams.get('district'));
+if(settings.art.lineage!==districtArt('mill',flag).lineage||settings.form!==selected.form)throw Error('wrong initial draft');
+time=4; for(let i=0;i<240;i++)advance(map,actors,null,1/60,0,i/60);
+zoom=3.6;panX=-173;panY=-29;draw();
+save('street'+flag,view);
+render();save('house'+flag,canvas);
+const before=screenCtx.getImageData(0,0,view.width,view.height).data;
+$('apply').click();
+if(!map.buildings.mill.asset)throw Error('no asset');
+const after=screenCtx.getImageData(0,0,view.width,view.height).data;
+if(!before.every((x,i)=>x===after[i]))throw Error('preview mismatch');
+console.log('district',flag,settings.form);
