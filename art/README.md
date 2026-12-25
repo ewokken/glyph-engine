@@ -5,6 +5,7 @@
 - [ART-001](../docs/ART-001.md) — `A/dev/index.html` и `B/dev/index.html`, сравнение `ART-001.html`.
 - [ART-002](../docs/ART-002.md) — `D/dev/index.html`, сравнение `ART-002-Compare.html`.
 - [ART-003](../docs/ART-003.md) — `F/dev/index.html`, атлас `ART-003-Compare.html`. [Происхождение версий](../docs/ART-HISTORY.md).
+- [ART-004](../docs/ART-004.md) — `H/dev/index.html`, сравнение `ART-004-Compare.html`. [Запуск и тесты](ART-004/RUN.md).
 
 ## Восстановление
 

@@ -1,0 +1,19 @@
+{
+  "name": "ART-004-Compare.html",
+  "sha256": "dc39510fb00492cc17a3560a23ef616ffb71fa876d37ba345f4cd48495eee25b",
+  "prefix": "data:image/webp;base64,",
+  "items": {
+    "2-30": "ART-004/frames/2-30.webp",
+    "2-65": "ART-004/frames/2-65.webp",
+    "2-100": "ART-004/frames/2-100.webp",
+    "5-30": "ART-004/frames/5-30.webp",
+    "5-65": "ART-004/frames/5-65.webp",
+    "5-100": "ART-004/frames/5-100.webp",
+    "7-30": "ART-004/frames/7-30.webp",
+    "7-65": "ART-004/frames/7-65.webp",
+    "7-100": "ART-004/frames/7-100.webp",
+    "3-30": "ART-004/frames/3-30.webp",
+    "3-65": "ART-004/frames/3-65.webp",
+    "3-100": "ART-004/frames/3-100.webp"
+  }
+}

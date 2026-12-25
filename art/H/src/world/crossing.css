@@ -1,0 +1,84 @@
+:root{color-scheme:dark;--base:#0c111a;--panel:#101822;--edge:#283544;--muted:#a1b1c2;--lit:#99ebd0;--mono:"Cascadia Mono",Consolas,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#040812;color:#eff4f9;font:14px/1.35 "Segoe UI",Arial,sans-serif;height:100dvh;overflow:hidden;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit;min-width:0;accent-color:var(--lit)}
+button,select,input[type=number]{background:#192430;border:1px solid #303e4d;border-radius:7px;min-height:36px;padding:6px 12px}
+button,select,input[type=range]{cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;font-weight:500}
+button:disabled{opacity:.42;cursor:default}
+button:hover:enabled,select:hover{background:#263545;border-color:#587084}
+button[aria-pressed=true]{color:var(--lit);background:#193532;border-color:#448373}
+button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid #ffd99c;outline-offset:2px}
+.primary{font-weight:650;color:#0c2621;background:var(--lit);border-color:transparent}
+.primary:hover:enabled{background:#c2fce6;border-color:transparent}
+svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+header,.brand,.actions,.bar,.title,.row,footer{display:flex;align-items:center;gap:10px}
+header{height:60px;padding:0 20px;flex-shrink:0;background:var(--base);border-bottom:1px solid var(--edge)}
+.brand{font:700 15px var(--mono);letter-spacing:1.1px}
+.brand svg{height:29px;width:29px;color:var(--lit)}
+.title{border-left:1px solid #354050;margin-left:10px;padding-left:20px;color:#c5d3df}
+small,#map-info{font:12px var(--mono);color:var(--muted)}
+.actions{margin-left:auto}
+main{display:flex;min-height:0;flex:1}
+#world-stage{flex:1;min-width:0;position:relative;overflow:hidden}
+#view{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+#map-info,#notice,#show{position:absolute;background:#090f19ed;padding:9px 13px;border:1px solid var(--edge);border-radius:8px}
+#map-info{left:18px;top:16px;pointer-events:none;letter-spacing:.5px}
+#map-info b{color:var(--lit)}
+#notice{bottom:80px;text-align:center;left:50%;transform:translateX(-50%);color:var(--lit);width:max-content;max-width:90%}
+#show{top:16px;right:16px}
+footer{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);gap:8px}
+.bar{background:#0b111bee;border:1px solid #384855;box-shadow:0 5px 16px #01071270;border-radius:10px;gap:1px;padding:4px;position:relative}
+.bar button{background:transparent;border:0;min-width:36px;padding:4px 10px}
+#minus,#plus{font-size:21px}
+#fit{font:14px var(--mono);min-width:62px}
+#weather svg{color:#ffd697}
+#exports{position:absolute;right:0;bottom:52px;padding:5px;border:1px solid var(--edge);background:var(--base);border-radius:9px}
+#exports button{width:100%}
+#marker{position:absolute;pointer-events:none;color:#ffd998;border:2px solid currentColor;border-radius:5px;box-shadow:0 0 0 1px #0f141f,0 0 12px #ffd99833;clip-path:polygon(-100% -80px,200% -80px,200% 15px,calc(100% - 14px) 15px,calc(100% - 14px) calc(100% - 14px),200% calc(100% - 14px),200% 110%,-100% 110%,-100% calc(100% - 14px),14px calc(100% - 14px),14px 15px,-100% 15px)}
+#marker span{position:absolute;top:-35px;left:50%;transform:translateX(-50%);background:#ffe0a6;color:#241e14;padding:4px 9px;border-radius:5px;white-space:nowrap;font-weight:600;font-size:13px}
+body.clean :is(header,footer,#map-info,#marker,#studio){display:none}
+@media(max-width:900px){.title{display:none}header{padding:0 10px}.bar{padding:2px}footer{gap:3px}.bar button{padding:4px 5px;min-width:28px}}
+@media(max-width:720px){.brand{font-size:0;gap:0}header{height:48px}.actions{gap:5px}.actions button{font-size:13px;padding:4px 8px}main{flex-direction:column}#map-info{font-size:10px;top:5px;left:5px}main:has(#studio:not([hidden])) footer{display:none}#notice{bottom:5px}#marker span{top:-28px;font-size:11px}}
+
+#daylight svg{color:#bbcbff}
+@media(max-width:590px){#weatherName,#period{display:none}footer{max-width:100%}}
+
+#districtBox{background:var(--panel);color:#e8e1d7;border:1px solid #63523d;padding:22px;width:min(385px,95vw);border-radius:8px}
+#districtBox::backdrop{background:#06090ebe}
+#districtClose{margin-left:auto}
+#districtForm p{color:#c4c0ba;line-height:1.55}
+@media(max-width:1040px){.title{display:none}}
+@media(max-width:490px){#district{display:none}}
+#lawPanel{position:absolute;top:15px;left:16px;width:246px;grid-template-columns:minmax(0,1fr);background:#0b121def;border:1px solid #354050;border-radius:12px;padding:12px;box-shadow:0 10px 24px #02050848;display:grid;gap:8px;font-size:13px}
+.lawLine,#scrub{display:flex;align-items:center;gap:6px}
+.lawLine label{font-weight:600;letter-spacing:.3px}
+#force{font:12px var(--mono);margin-right:auto}
+#lawPanel :is(button,select){min-height:31px;padding:4px 10px}
+#lawPanel #gray,#lawPanel #stopSignal{min-height:23px;padding:2px 6px;font-size:12px}
+#lawPanel #law{flex:1;min-width:0;padding:4px 5px;font-size:14px;font-weight:600}
+#lawPrev,#lawNext{font:bold 18px/1 var(--mono)}
+#lawPanel #ignite{color:#2c1f11;background:#f9ce87;border-color:#ffe7b0;font-weight:700;min-height:36px}
+#lawPanel #ignite:hover{background:#ffdfaa}
+#atBridge,#compareLaw{flex:1}
+#phase{flex:1;width:90px;accent-color:#f9ce87}
+#seconds{font:11px var(--mono);color:#e6d3ac}
+#map-info{left:auto;right:16px;font-size:11px}
+#worldHint{display:block;color:#ffdb9c;padding:6px 0}
+body.mono :is(#view,#preview){filter:grayscale(1)}
+body.clean :is(#lawPanel,#notice){display:none}
+body.clean #show{opacity:0}
+body.clean #show:is(:hover,:focus){opacity:1}
+@media(max-width:1050px){#map-info{display:none}.title{display:none}}
+@media(max-width:720px),(max-height:610px){#lawPanel{top:5px;left:5px;transform:scale(.82);transform-origin:top left}main:has(#studio:not([hidden])) #lawPanel{display:none}}
+
+#eras[hidden]{display:none}
+#lawPanel #eras button{flex:1;padding:3px;min-height:27px;font:12px var(--mono)}
+#lawPanel #eras [aria-pressed=true]{color:var(--era);border-color:var(--era);background:#19262e}
+#eraName{font-size:12px;line-height:1.35;color:#c0cbd7;margin:8px 0 2px}
+
+#lawPanel #centuries button{font-size:12px;padding:4px 3px;flex:auto;min-height:28px}
+#centuries{gap:4px}
+#centuries [aria-pressed=true]{color:#fff;border-color:#76b9ad;background:#26433f}
+#lawPanel{width:254px}
