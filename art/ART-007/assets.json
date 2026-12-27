@@ -1,0 +1,19 @@
+{
+  "name": "ART-007-Compare.html",
+  "sha256": "133dcd3a5fc20b76a486bd3182e1ef1f399a613b545e64c55a8adb44655ef791",
+  "prefix": "data:image/webp;base64,",
+  "items": {
+    "K-6": "ART-007/frames/K-6.webp",
+    "L-farm1": "ART-007/frames/L-farm1.webp",
+    "L-farm2": "ART-007/frames/L-farm2.webp",
+    "L-farm3": "ART-007/frames/L-farm3.webp",
+    "L-farm4": "ART-007/frames/L-farm4.webp",
+    "L-farm5": "ART-007/frames/L-farm5.webp",
+    "L-farm6": "ART-007/frames/L-farm6.webp",
+    "L-farm7": "ART-007/frames/L-farm7.webp",
+    "L-farm8": "ART-007/frames/L-farm8.webp",
+    "L-plague100": "ART-007/frames/L-plague100.webp",
+    "L-plague30": "ART-007/frames/L-plague30.webp",
+    "L-plague65": "ART-007/frames/L-plague65.webp"
+  }
+}

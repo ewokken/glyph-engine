@@ -8,6 +8,7 @@
 - [ART-004](../docs/ART-004.md) — `H/dev/index.html`, сравнение `ART-004-Compare.html`. [Запуск и тесты](ART-004/RUN.md).
 - [ART-005](../docs/ART-005.md) — `J/dev/index.html`, атлас `ART-005-Compare.html`. [Пересборка и тесты](ART-005/RUN.md) · [Журнал](../docs/ART-HISTORY.md).
 - [ART-006](../docs/ART-006.md) — `K/dev/index.html`, атлас `ART-006-Compare.html`. [Пересборка и тесты](ART-006/RUN.md) · [Журнал](../docs/ART-HISTORY.md).
+- [ART-007](../docs/ART-007.md) — `L/dev/index.html`, атлас `ART-007-Compare.html`. [Пересборка и тесты](ART-007/RUN.md) · [Журнал](../docs/ART-HISTORY.md).
 
 ## Восстановление
 

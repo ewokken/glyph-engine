@@ -10,6 +10,7 @@
 | [ART-004](https://github.com/ewokken/glyph-engine/tree/art-004-civilizations) · [06324e17](https://github.com/ewokken/glyph-engine/commit/06324e17d327dc5599dcd227cee4ce33629f3ec2) | [Четыре судьбы](ART-004.md). H от ART-003. Перестройка четырёх городов, 12 кадров | `art/H/dev/index.html` |
 | [ART-005](https://github.com/ewokken/glyph-engine/tree/art-005-civilizations-ii) · [коммиты](https://github.com/ewokken/glyph-engine/commits/art-005-civilizations-ii) | [Восемь судеб](ART-005.md). J от 06324e17. Восемь направлений, 24 кадра, проверка карты 7320 и квартала 714 | `art/J/dev/index.html` · [Запуск](../art/ART-005/RUN.md) |
 | [ART-006](https://github.com/ewokken/glyph-engine/tree/art-006-whole-city) · [коммиты](https://github.com/ewokken/glyph-engine/commits/art-006-whole-city) | [Вся крепость](ART-006.md). K от [4f294c5](https://github.com/ewokken/glyph-engine/commit/4f294c5c6facafe9de3406c58fdeb78d098c8ea1). Восемь городов, четыре зоны, 16 парных кадров, проверка узнаваемости | `art/K/dev/index.html` · [Запуск](../art/ART-006/RUN.md) |
+| [ART-007](https://github.com/ewokken/glyph-engine/tree/art-007-agriculture-and-plague) · [коммиты](https://github.com/ewokken/glyph-engine/commits/art-007-agriculture-and-plague) | [Хозяйства и Мор](ART-007.md). L от [3f1d927](https://github.com/ewokken/glyph-engine/commit/3f1d9273a9f65fa43d4356930d8339b6d8cb39c1). Восемь хозяйств, 64 циклических маршрута на двух стадиях, карантин и симбиоз, атлас из 12 кадров | `art/L/dev/index.html` · [Запуск](../art/ART-007/RUN.md) |
 
 ## Как получить работающую копию
 
